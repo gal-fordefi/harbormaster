@@ -111,6 +111,7 @@ test("a task session calls the catalog through MCP and the CLI; the CLI reports 
   expect(log.config?.env.HARBORMASTER_TASK_ID).toBe(parentId);
   expect(log.tools).toEqual([
     "report_status",
+    "propose_commit",
     "launch_task",
     "review_pull_request",
     "subtask_status",
@@ -122,6 +123,7 @@ test("a task session calls the catalog through MCP and the CLI; the CLI reports 
     "import_undo",
     "resume_list",
     "resume_session",
+    "slack_draft",
   ]);
   const byName = (name: string) =>
     log.calls.filter((call) => call.name === name).at(-1)?.result;
