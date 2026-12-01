@@ -74,9 +74,7 @@ describe("labels", () => {
     expect(targetEnvironmentFromLabels(["bug", "target-env:staging"])).toBe(
       "staging",
     );
-    expect(targetEnvironmentFromLabels(["target-env/prod"])).toBe(
-      "production",
-    );
+    expect(targetEnvironmentFromLabels(["target-env/prod"])).toBe("production");
     expect(targetEnvironmentFromLabels(["Target Env = none"])).toBe("none");
     expect(
       targetEnvironmentFromLabels(["staging", "target-env:qa"]),

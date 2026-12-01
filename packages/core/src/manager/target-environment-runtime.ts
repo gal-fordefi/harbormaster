@@ -29,7 +29,7 @@ export class TargetEnvironmentRuntime {
     const task = await this.deps.tasks.getTask(taskId);
     if (!task) throw new Error(`Task not found: ${taskId}`);
     let value: string | undefined;
-    if (target !== null && target.trim()) {
+    if (target?.trim()) {
       const config = await this.deps.config.load();
       const deployment = task.repositoryId
         ? config.repositories?.[task.repositoryId]?.deployment

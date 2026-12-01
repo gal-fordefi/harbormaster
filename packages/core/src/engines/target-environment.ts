@@ -55,7 +55,10 @@ const LABEL_TAG = new RegExp(
 export function normalizeTargetEnvironment(
   raw: string,
 ): TargetEnvironmentName | undefined {
-  const key = raw.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const key = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
   return Object.hasOwn(ALIASES, key) ? ALIASES[key] : undefined;
 }
 

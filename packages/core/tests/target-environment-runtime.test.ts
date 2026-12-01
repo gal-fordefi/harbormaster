@@ -4,7 +4,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { GlobalConfig, Task } from "../src/contracts/model.js";
-import type { ConfigAccess, TaskStateAccess } from "../src/contracts/services.js";
+import type {
+  ConfigAccess,
+  TaskStateAccess,
+} from "../src/contracts/services.js";
 import { TargetEnvironmentRuntime } from "../src/manager/target-environment-runtime.js";
 
 const REPO = "github.com/acme/widgets";
@@ -39,7 +42,10 @@ function setup(initial: Partial<Task> = {}) {
   };
   const tasks = {
     getTask: async (id: string) => (id === stored.id ? stored : undefined),
-    patchTask: async (id: string, patch: (current: Task) => Task | undefined) => {
+    patchTask: async (
+      id: string,
+      patch: (current: Task) => Task | undefined,
+    ) => {
       if (id !== stored.id) return undefined;
       stored = patch(structuredClone(stored)) ?? stored;
       return stored;

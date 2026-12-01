@@ -327,7 +327,11 @@ describe("version-endpoint source snapshots", () => {
           [PRE, PROD],
           [],
         ),
-      ).toMatchObject({ stageId: "prod", satisfiedStageId: null, targetReached: true });
+      ).toMatchObject({
+        stageId: "prod",
+        satisfiedStageId: null,
+        targetReached: true,
+      });
     });
 
     it("never past a manual gate, even when the target beyond it has the merge", async () => {

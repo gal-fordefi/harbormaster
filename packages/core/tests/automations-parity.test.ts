@@ -833,7 +833,8 @@ describe("the target environment automations (PR Ops port, not in the movers)", 
   ) {
     const board = new RulesBoard(initial, shippedFiles(new Set()));
     for (const step of steps) {
-      if (step.manual) apply(board.task, step.manual.state, step.manual.awaiting);
+      if (step.manual)
+        apply(board.task, step.manual.state, step.manual.awaiting);
       await board.tick({ step, pipeline }, status(pr));
     }
     return board;
@@ -920,7 +921,10 @@ describe("the target environment automations (PR Ops port, not in the movers)", 
     );
     expect(board.stages).toEqual([]);
     board.task.targetEnvironment = "none";
-    await board.tick({ step: PRE_DEPLOYED, pipeline: TWO_STAGES }, status(merged()));
+    await board.tick(
+      { step: PRE_DEPLOYED, pipeline: TWO_STAGES },
+      status(merged()),
+    );
     expect(board.stages).toEqual(["done"]);
   });
 
@@ -935,7 +939,10 @@ describe("the target environment automations (PR Ops port, not in the movers)", 
       [PRE_DEPLOYED],
     );
     board.task.targetEnvironment = "pre";
-    await board.tick({ step: PRE_DEPLOYED, pipeline: TWO_STAGES }, status(merged()));
+    await board.tick(
+      { step: PRE_DEPLOYED, pipeline: TWO_STAGES },
+      status(merged()),
+    );
     expect(board.stages).toEqual(["done"]);
     expect(appliedBy(board)).toEqual(["deploy-land-target"]);
   });

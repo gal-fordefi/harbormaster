@@ -39,7 +39,7 @@ const TASK_FIELDS: Record<keyof AutomationTaskView, string> = {
   environment:
     'the deploy environment while the task is in a deploy stage: `{ id, label }` (`id` is `"__production"` for the environment-less wait), `null` otherwise (was `task.awaiting.stageId`)',
   targetEnvironment:
-    'where the deployment ends: a `repo.deployment.environments` id, `"none"` (no deployment after merge), or `null` (the whole pipeline). The task\'s override (`harbormaster set_target_env`) wins over the PR\'s `target-env: <env>` body line or label (also `facts.github.targetEnvironment`)',
+    "where the deployment ends: a `repo.deployment.environments` id, `\"none\"` (no deployment after merge), or `null` (the whole pipeline). The task's override (`harbormaster set_target_env`) wins over the PR's `target-env: <env>` body line or label (also `facts.github.targetEnvironment`)",
   outcome: '`"completed"` | `"dropped"` for a Done task, `null` otherwise',
   branch: "branch name or `null`",
   repository: "repository id (`github.com/org/repo`) or `null`",

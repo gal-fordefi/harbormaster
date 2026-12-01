@@ -756,8 +756,7 @@ export function formatTargetEnvironment(task: Task): string {
   const override = task.targetEnvironment;
   const fromPr = task.pr?.targetEnvironment;
   if (override) {
-    const pr =
-      fromPr && fromPr !== override ? `; the PR says ${fromPr}` : "";
+    const pr = fromPr && fromPr !== override ? `; the PR says ${fromPr}` : "";
     return `Task ${task.id}: target environment ${override} (set on the task${pr})`;
   }
   if (fromPr) {
