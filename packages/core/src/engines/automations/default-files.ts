@@ -35,7 +35,7 @@ export interface DefaultAutomationBlock {
   scope: DefaultScope;
   /** Absent for an automation no mover preceded: kept unless a legacy `movers: []` config froze every automatic move (unless `alwaysShip` is true). */
   mover?: DefaultMover;
-  /** True for non-mover automations (like the error monitor) that ship even when legacy `movers: []` froze task moves. */
+  /** True for non-mover automations (like the error monitor or Jira proposals) that ship even when legacy `movers: []` froze task moves. */
   alwaysShip?: boolean;
   /**
    * A new automation that only makes sense next to this pre-rename default:
@@ -253,6 +253,59 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     do:
       - action: move
         with: { to: done }
+`,
+  },
+  {
+    id: "jira-propose-review",
+    scope: "development",
+    alwaysShip: true,
+    yaml: `  # Jira (docs/pr-ops-port/jira.md): the task's PR is open and ready for
+  # review while its issue is short of sources.jira.settings.reviewStatus.
+  # Nothing is written to Jira until you press Apply.
+  - id: jira-propose-review
+    label: Propose Jira review status
+    on: [jira.issue.appeared, jira.issue.proposeReviewChanged]
+    if: facts.jira.?proposeReview.orValue(false) == true
+    do:
+      - action: inbox
+        with:
+          title: 'Jira: move \${facts.jira.key} to \${facts.jira.reviewStatus}?'
+          body: '\${facts.jira.key} \${facts.jira.summary} is \${facts.jira.status}; the PR is ready for review.'
+          buttons:
+            - label: Apply
+              action: jiraApply
+              with: { key: '\${facts.jira.key}', status: '\${facts.jira.reviewStatus}' }
+            - { label: Dismiss, action: dismiss }
+`,
+  },
+  {
+    id: "jira-propose-done",
+    scope: "development",
+    alwaysShip: true,
+    yaml: `  # Jira: the PR merged (no deploy pipeline) or the task landed after its
+  # deploys while its issue is short of sources.jira.settings.doneStatus.
+  # Apply also comments with the PR link when commentOnDone is on.
+  - id: jira-propose-done
+    label: Propose Jira done status
+    on: [jira.issue.appeared, jira.issue.proposeDoneChanged]
+    if: facts.jira.?proposeDone.orValue(false) == true
+    do:
+      - action: inbox
+        with:
+          title: 'Jira: move \${facts.jira.key} to \${facts.jira.doneStatus}?'
+          body: '\${facts.jira.key} \${facts.jira.summary} is \${facts.jira.status}; the PR \${facts.jira.doneTrigger == "landed" ? "landed" : "merged"}.\${facts.jira.commentOnDone ? " Apply also comments with the PR link." : ""}'
+          buttons:
+            - label: Apply
+              action: jiraApply
+              with:
+                key: '\${facts.jira.key}'
+                status: '\${facts.jira.doneStatus}'
+                comment: '\${facts.jira.commentOnDone}'
+                event: '\${facts.jira.doneTrigger}'
+                prUrl: '\${facts.github.?url.orValue("")}'
+                prNumber: '\${task.pr == null ? 0 : task.pr.number}'
+                repository: '\${task.repository == null ? "" : task.repository}'
+            - { label: Dismiss, action: dismiss }
 `,
   },
   {

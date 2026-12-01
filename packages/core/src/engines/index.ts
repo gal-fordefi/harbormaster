@@ -9,6 +9,7 @@ export * from "./error-signals.js";
 export * from "./import.js";
 export * from "./inbox-dedupe.js";
 export * from "./inbox-priority.js";
+export * from "./jira.js";
 export * from "./launch-kickoff.js";
 export * from "./messaging.js";
 export * from "./onboarding.js";

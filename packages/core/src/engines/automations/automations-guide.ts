@@ -68,7 +68,7 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   dedupeKey:
     "stable id of what the item is about: not filed again while an item with the same key is open or snoozed, or ever after one was dismissed",
   buttons:
-    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
+    "list of `{ label, action: openTask | createTask | dismiss | snooze | jiraApply, with? }` (`createTask`'s `with` = the createTask fields; `jiraApply`'s = `{ key, status?, comment? }`: the Jira update to make when pressed)",
 };
 
 const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
@@ -314,6 +314,8 @@ Built-in sources and entities:
 - \`slack.thread.*\`: the Slack thread a task waits on (its Slack stage
   \`permalink\`, or a permalink in its title); needs a Slack token
   (docs/pr-ops-port/slack.md). A new reply is \`slack.thread.latestReplyAtChanged\`.
+- \`jira.issue.*\`: the Jira issue whose key the task's PR title, branch or title
+  names (needs config.json \`sources.jira.settings.siteUrl\`).
 - \`harbormaster.task.*\`: the board itself (\`phase\`, \`type\`, \`stage\`, \`outcome\`,
   \`environment\`, \`repository\`, \`branch\`, \`pipeline\`): \`harbormaster.task.phaseChanged\`,
   \`.stageChanged\`, \`.typeChanged\`, \`.outcomeChanged\`, \`.environmentChanged\`. It fires
@@ -355,6 +357,11 @@ ${taskFields}
     (deployed past the last environment), and for a task with a
     \`targetEnvironment\` in the pipeline \`targetReached\` (deployed there; read it
     as \`.?targetReached.orValue(false)\`). Use brackets: the id has a dash.
+  - \`facts.jira\`: \`key\`, \`summary\`, \`status\`, \`statusCategory\` (\`"todo"\` |
+    \`"in-progress"\` | \`"done"\` | \`"unknown"\`), \`priority\`, \`assignee\`, \`issueType\`,
+    \`parentKey\`, \`parentSummary\`, \`labels\`, \`url\`, and the proposal facts
+    \`reviewStatus\`, \`doneStatus\`, \`commentOnDone\`, \`proposeReview\`, \`proposeDone\`,
+    \`doneTrigger\` (\`"merged"\` | \`"landed"\` | \`null\`).
   - \`facts.harbormaster\`: \`phase\`, \`type\`, \`stage\`, \`outcome\`, \`environment\` (the
     environment id), \`repository\`, \`branch\`, \`pipeline\` (the repository's environment
     ids), \`agent\` (\`"working"\` | \`"idle"\` | \`"your-move"\` | \`"error"\` |

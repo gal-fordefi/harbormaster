@@ -609,6 +609,8 @@ describe("the shipped files", () => {
       "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids("types/review.yaml")).toEqual([
       "reviewer-author-activity",
@@ -631,9 +633,10 @@ describe("the shipped files", () => {
           return [file, result.automations.map((a) => a.id)];
         }),
       );
+    // The Jira proposals never move a task: no mover owns them.
     expect(only({ movers: [] })).toEqual({
       "general.yaml": ["harbormaster-error-inbox"],
-      "types/development.yaml": [],
+      "types/development.yaml": ["jira-propose-review", "jira-propose-done"],
       "types/review.yaml": [],
       "types/chat.yaml": [],
     });
@@ -646,6 +649,8 @@ describe("the shipped files", () => {
       "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(
       only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),

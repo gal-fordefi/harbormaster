@@ -91,6 +91,11 @@ export const DEFAULT_SLACK_ENABLED = true;
 /** The errors source's settings defaults (`sources.errors.settings.*`, engines/sources/errors-source.ts). */
 export const DEFAULT_ERRORS_MIN_OCCURRENCES = 3;
 export const DEFAULT_ERRORS_WINDOW_MINUTES = 60;
+/** The jira source's settings defaults (`sources.jira.settings.*`, engines/sources/jira-source.ts). */
+export const DEFAULT_JIRA_POLL_INTERVAL_MS = 5 * 60_000;
+export const DEFAULT_JIRA_REVIEW_STATUS = "In Review";
+export const DEFAULT_JIRA_DONE_STATUS = "Done";
+export const DEFAULT_JIRA_COMMENT_ON_DONE = true;
 
 /** Every UI-exposed setting that maps to a config key ("Settings in v1"). */
 export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [

@@ -298,6 +298,8 @@ export function InboxView({
             onOpenTask(plan.taskId);
           } else if (button?.action === "slackSend") {
             pushToast("Sent to Slack", "success");
+          } else if (button?.action === "jiraApply" && result.jira) {
+            pushToast(result.jira.detail, "success");
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {

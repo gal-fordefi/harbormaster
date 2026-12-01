@@ -162,6 +162,7 @@ export interface AutomationsRuntimeDependencies {
     tasks?: SourceServices["tasks"];
     slack?: SourceServices["slack"];
     errors?: SourceServices["errors"];
+    jira?: SourceServices["jira"];
   };
   /**
    * Hands the loaded task types to the manager (`CoreManager.setTaskTypes`):
@@ -262,6 +263,7 @@ export class AutomationsRuntime {
       ...(this.deps.services.errors
         ? { errors: this.deps.services.errors }
         : {}),
+      ...(this.deps.services.jira ? { jira: this.deps.services.jira } : {}),
     };
 
     // 1. Sources → events (snapshot diffs + pushed events).
@@ -560,7 +562,7 @@ export class AutomationsRuntime {
       name: BUILTIN_ADDON_NAME,
       version: "1",
       description:
-        "Sources shipped with Harbormaster: the board itself, GitHub pull requests, deployment version endpoints, Slack threads, Harbormaster's own errors.",
+        "Sources shipped with Harbormaster: the board itself, GitHub pull requests, deployment version endpoints, Slack threads, Harbormaster's own errors, Jira issues.",
       builtin: true,
       readOnly: true,
       sources: builtinSources.map((source) => ({

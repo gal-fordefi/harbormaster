@@ -25,6 +25,28 @@ export function githubHostsFromRepositoryIds(
   return [...hosts];
 }
 
+/**
+ * The host of the configured Jira site (`sources.jira.settings.siteUrl`),
+ * so the Jira chip can open issues; `undefined` unless it is a plain https URL.
+ */
+export function jiraHostFromSiteUrl(siteUrl: unknown): string | undefined {
+  if (typeof siteUrl !== "string" || !siteUrl) return undefined;
+  try {
+    const parsed = new URL(siteUrl);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.port !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return undefined;
+    }
+    return parsed.hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether `value` is an https URL on github.com (or one of `extraHosts`) that is safe to hand to `shell.openExternal`. */
 export function isAllowedExternalUrl(
   value: unknown,

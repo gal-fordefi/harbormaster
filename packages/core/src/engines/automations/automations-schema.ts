@@ -256,7 +256,15 @@ export const AUTOMATIONS_SCHEMA = {
             required: ["label", "action"],
             properties: {
               label: { type: "string", minLength: 1 },
-              action: { enum: ["openTask", "createTask", "dismiss", "snooze"] },
+              action: {
+                enum: [
+                  "openTask",
+                  "createTask",
+                  "dismiss",
+                  "snooze",
+                  "jiraApply",
+                ],
+              },
               with: { type: "object" },
             },
           },

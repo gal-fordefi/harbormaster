@@ -339,7 +339,7 @@ describe("automations runtime through createCore", () => {
         entry.file.automations.length,
       ]),
     ).toEqual([
-      ["development", true, "types/development.yaml", [], 9],
+      ["development", true, "types/development.yaml", [], 11],
       ["review", true, "types/review.yaml", [], 2],
       ["chat", true, "types/chat.yaml", [], 0],
     ]);
@@ -373,6 +373,7 @@ describe("automations runtime through createCore", () => {
       "version-endpoint",
       "slack",
       "errors",
+      "jira",
     ]);
     expect(addons[0]?.stages.map((stage) => stage.id)).toEqual([
       "review",
@@ -1085,12 +1086,12 @@ stages:
         name: "jira",
         version: "1.0.0",
         provides: {
-          sources: ["jira"],
+          sources: ["tracker"],
           awaitingKinds: [{ id: "jira-qa", label: "Jira QA" }],
         },
       }),
       "addons/jira/source.mjs":
-        'export default { id: "jira", interval: 60000, snapshot: async () => [] };\n',
+        'export default { id: "tracker", interval: 60000, snapshot: async () => [] };\n',
     });
     void stateDir;
     const first = await core.commands.refresh();

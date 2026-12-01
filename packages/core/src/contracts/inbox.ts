@@ -6,6 +6,7 @@
 // stored. Plain types; storage in access/json-inbox-access.ts.
 
 import type { UndoImportResult } from "./import.js";
+import type { JiraApplyResult } from "./jira.js";
 import type { SignAndPushPlan } from "./sign-gate.js";
 import type { SlackPostResult } from "./slack.js";
 
@@ -26,7 +27,9 @@ export interface InboxButton {
    * sees the pushed commit (docs/pr-ops-port/sign-gate.md);
    * `slackSend`: posts the Slack draft in `with` (`SlackSendButtonInput`) and resolves the
    * item (the post comes back as `slackPost`); a failed post rejects and leaves the item
-   * open with the error in its body.
+   * open with the error in its body;
+   * `jiraApply`: runs the approved Jira update (`with` = `JiraApplyInput`) and resolves
+   * the item (the result comes back as `jira`); a failed update leaves it open.
    */
   action:
     | "openTask"
@@ -37,7 +40,8 @@ export interface InboxButton {
     | "undoImport"
     | "openAutomations"
     | "signAndPush"
-    | "slackSend";
+    | "slackSend"
+    | "jiraApply";
   with?: Record<string, unknown>;
 }
 
@@ -125,6 +129,8 @@ export interface ResolveInboxItemResult {
   signAndPush?: SignAndPushPlan;
   /** `slackSend`: the posted Slack message. */
   slackPost?: SlackPostResult;
+  /** `jiraApply`: what was written to Jira. */
+  jira?: JiraApplyResult;
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

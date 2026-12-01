@@ -11,6 +11,7 @@
 // the pre-rename names as deprecated aliases.
 
 import type { ErrorSignalAccess } from "./errors.js";
+import type { JiraIssue, JiraSite } from "./jira.js";
 import type {
   PullRequestRole,
   TaskKind,
@@ -189,6 +190,12 @@ export interface SourceServices {
   slack?: Pick<SlackAccess, "hasToken" | "whoAmI" | "threadReplies">;
   /** Harbormaster's own logs behind the `errors` source; absent in hand-built runtimes (the source then reports nothing). */
   errors?: ErrorSignalAccess;
+  /** Jira Cloud reads behind the `jira` source; absent in hosts without Jira access (the source then warns once). */
+  jira?: {
+    issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
+    /** Whether a `jiraApply` asked for a fresh poll since the last call (consumes the request). */
+    pollRequested?(): boolean;
+  };
 }
 
 /** What the github source reads per observed PR (a superset of `PullRequestStatus`). */
@@ -215,6 +222,8 @@ export interface SourcePullRequestFacts {
   /** PR description, read for its `target-env:` tag (never a fact itself). */
   body?: string;
   labels?: string[];
+  /** The PR's title, when the lookup reported it (the `jira` source reads issue keys from it). */
+  title?: string;
 }
 
 /** One PR from a GitHub search (unbound github facts). */
@@ -417,7 +426,7 @@ export interface InboxActionInput {
   dedupeKey?: string;
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze";
+    action: "openTask" | "createTask" | "dismiss" | "snooze" | "jiraApply";
     with?: Record<string, unknown>;
   }>;
 }

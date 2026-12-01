@@ -36,6 +36,7 @@ import {
   withLivePrimaryCwd,
 } from "../lib/workspace-persistence";
 import { makeGroupHeaderActions } from "./GroupHeaderActions";
+import { JiraChip } from "./JiraChip";
 import { OpenInButton } from "./OpenInButton";
 import { ResumeEmptyState } from "./ResumeEmptyState";
 import { SidebarRevealButton } from "./SidebarReveal";
@@ -389,6 +390,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <SidebarRevealButton />
           {task && <TaskUsageChip task={task} />}
+          {task && <JiraChip task={task} />}
           {task && <TaskAudit taskId={task.id} revision={task.updatedAt} />}
         </div>
         <div className="flex shrink-0 items-center gap-2">

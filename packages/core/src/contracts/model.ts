@@ -254,6 +254,8 @@ export interface Task {
   targetEnvironment?: string;
   /** Pull-request linkage, once opened; kept current by `CoreCommands.refresh()`. */
   pr?: TaskPullRequest;
+  /** The task's Jira issue (key detected from branch / PR title / title), synced from the `jira` source by `refresh()`. */
+  jira?: import("./jira.js").TaskJiraIssue;
   /** Opaque reference to a tracked issue, resolved in a later phase. */
   issueRef?: string;
   /**

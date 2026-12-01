@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   githubHostsFromRepositoryIds,
   isAllowedExternalUrl,
+  jiraHostFromSiteUrl,
 } from "../src/main/external-url";
 
 // Unit coverage for the `shell:openExternal` IPC allowlist (main/index.ts's
@@ -81,6 +82,31 @@ describe("GitHub Enterprise hosts of discovered repositories", () => {
     ).toBe(false);
     expect(
       isAllowedExternalUrl("https://evil.example/org/repo/pull/3", hosts),
+    ).toBe(false);
+  });
+});
+
+describe("the configured Jira site", () => {
+  it("allows only a plain https site's host", () => {
+    expect(jiraHostFromSiteUrl("https://acme.atlassian.net")).toBe(
+      "acme.atlassian.net",
+    );
+    for (const bad of [
+      undefined,
+      "",
+      "http://acme.atlassian.net",
+      "https://acme.atlassian.net:8443",
+      "https://u:p@acme.atlassian.net",
+      "not a url",
+    ]) {
+      expect(jiraHostFromSiteUrl(bad)).toBeUndefined();
+    }
+    const host = jiraHostFromSiteUrl("https://acme.atlassian.net") as string;
+    expect(
+      isAllowedExternalUrl("https://acme.atlassian.net/browse/HM-12", [host]),
+    ).toBe(true);
+    expect(
+      isAllowedExternalUrl("https://evil.atlassian.net/browse/HM-12", [host]),
     ).toBe(false);
   });
 });

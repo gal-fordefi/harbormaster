@@ -604,7 +604,7 @@ describe("automations config parity (#12, #13, #14)", () => {
     );
     await f.core.commands.refresh();
     expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
-    for (const file of ["types/development.yaml", "types/review.yaml"]) {
+    for (const file of ["types/review.yaml"]) {
       expect(
         await readFile(join(f.stateDir, "automations", file), "utf8"),
         file,
@@ -616,6 +616,13 @@ describe("automations config parity (#12, #13, #14)", () => {
     );
     expect(general.match(/^ {2}- id: /gm)).toEqual(["  - id: "]);
     expect(general).toContain("- id: harbormaster-error-inbox");
+    // Only the Jira proposals (inbox items, never a move) ship in development.
+    const development = await readFile(
+      join(f.stateDir, "automations", "types/development.yaml"),
+      "utf8",
+    );
+    expect(development).not.toContain("action: move");
+    expect(development).toContain("id: jira-propose-review");
   });
 
   it("reports unregistered hook names and invalid automations files once, not every tick", async () => {

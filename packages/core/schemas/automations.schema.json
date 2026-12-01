@@ -379,7 +379,13 @@
                 "minLength": 1
               },
               "action": {
-                "enum": ["openTask", "createTask", "dismiss", "snooze"]
+                "enum": [
+                  "openTask",
+                  "createTask",
+                  "dismiss",
+                  "snooze",
+                  "jiraApply"
+                ]
               },
               "with": {
                 "type": "object"
