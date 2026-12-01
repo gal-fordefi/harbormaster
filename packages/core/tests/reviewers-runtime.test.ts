@@ -82,7 +82,11 @@ class FakeAccess implements ReviewerAccess {
   async searchReviewRequests() {
     return [];
   }
-  async requestReviewers(repo: string, number: number, request: ReviewerRequest) {
+  async requestReviewers(
+    repo: string,
+    number: number,
+    request: ReviewerRequest,
+  ) {
     this.requests.push([repo, number, request]);
   }
 }
@@ -93,7 +97,8 @@ function setup(
     settings?: Record<string, unknown>;
   } = {},
 ) {
-  const access = options.access === undefined ? new FakeAccess() : options.access;
+  const access =
+    options.access === undefined ? new FakeAccess() : options.access;
   const inbox: InboxItem[] = [];
   const runtime = new ReviewersRuntime({
     ...(access ? { access } : {}),
@@ -170,7 +175,11 @@ describe("reviewer suggestions", () => {
     // The dedupe runs before any GitHub lookup.
     expect(access?.calls.length).toBe(calls);
     expect(
-      await runtime.suggest(task({ pr: { number: 13, role: "author" } } as Partial<Task>), {}, provenance),
+      await runtime.suggest(
+        task({ pr: { number: 13, role: "author" } } as Partial<Task>),
+        {},
+        provenance,
+      ),
     ).toMatchObject({ outcome: "applied" });
   });
 

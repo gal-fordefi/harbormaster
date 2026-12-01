@@ -398,7 +398,10 @@ class RulesBoard {
         message: async () => ({ outcome: "applied" }),
         ...(this.recordSuggestions
           ? {
-              suggestReviewers: async (task: Task, input: { limit?: unknown }) => {
+              suggestReviewers: async (
+                task: Task,
+                input: { limit?: unknown },
+              ) => {
                 this.suggested.push({ taskId: task.id, limit: input.limit });
                 return { outcome: "applied" as const };
               },

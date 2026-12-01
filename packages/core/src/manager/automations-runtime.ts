@@ -46,8 +46,8 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type { CoreLogger } from "../contracts/logger.js";
-import type { SuggestReviewersActionInput } from "../contracts/reviewers.js";
 import type { GlobalConfig, Task } from "../contracts/model.js";
+import type { SuggestReviewersActionInput } from "../contracts/reviewers.js";
 import type { ConfigAccess } from "../contracts/services.js";
 import type { TaskTypeDefinition } from "../contracts/stages.js";
 import {

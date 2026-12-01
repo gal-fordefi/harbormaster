@@ -114,9 +114,7 @@ describe("rankReviewers", () => {
     expect(ranked[1]?.reason).toBe(
       "approved your recent PR in `src/engines/` (#11)",
     );
-    expect(ranked[3]?.reason).toBe(
-      "approved your recent PR in `harbor` (#13)",
-    );
+    expect(ranked[3]?.reason).toBe("approved your recent PR in `harbor` (#13)");
   });
 
   it("within a tier, more approvals rank higher, and each login appears once at its best tier", () => {
@@ -247,9 +245,7 @@ describe("rankReviewers", () => {
     expect(rankReviewers({ ...base, authorHistory, limit: 99 })).toHaveLength(
       5,
     );
-    expect(rankReviewers({ ...base, authorHistory, limit: 0 })).toHaveLength(
-      1,
-    );
+    expect(rankReviewers({ ...base, authorHistory, limit: 0 })).toHaveLength(1);
     expect(logins(rankReviewers({ ...base, authorHistory, limit: 2 }))).toEqual(
       ["a", "b"],
     );

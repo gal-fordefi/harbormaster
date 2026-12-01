@@ -84,10 +84,12 @@ const MESSAGE_FIELDS: Record<keyof MessageActionInput, string> = {
   to: "target task id (default: the event's task)",
 };
 
-const SUGGEST_REVIEWERS_FIELDS: Record<keyof SuggestReviewersActionInput, string> =
-  {
-    limit: "candidates offered (default 3, at most 5)",
-  };
+const SUGGEST_REVIEWERS_FIELDS: Record<
+  keyof SuggestReviewersActionInput,
+  string
+> = {
+  limit: "candidates offered (default 3, at most 5)",
+};
 
 const ACTION_FIELDS: Record<string, Record<string, string>> = {
   move: MOVE_FIELDS,

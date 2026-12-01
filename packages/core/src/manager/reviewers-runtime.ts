@@ -57,7 +57,10 @@ export class ReviewersRuntime {
     }
     const access = this.deps.access;
     if (!access) {
-      return skipped("reviewer suggestions need GitHub access", "not available");
+      return skipped(
+        "reviewer suggestions need GitHub access",
+        "not available",
+      );
     }
     const settings = (await this.deps.config()).sources?.github?.settings ?? {};
     const bots = parseLoginList(settings.reviewerBots);
@@ -69,7 +72,10 @@ export class ReviewersRuntime {
     try {
       state = await access.pullRequestReviewers(repository, pr.number);
     } catch (error) {
-      return skipped(`GitHub lookup failed: ${describe(error)}`, "github error");
+      return skipped(
+        `GitHub lookup failed: ${describe(error)}`,
+        "github error",
+      );
     }
     if (state.state !== "OPEN" || state.isDraft) {
       return skipped(`PR #${pr.number} is not open for review`, "not open");

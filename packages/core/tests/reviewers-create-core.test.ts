@@ -90,7 +90,11 @@ class FakeReviewers implements ReviewerAccess {
   async searchReviewRequests() {
     return [];
   }
-  async requestReviewers(repo: string, number: number, request: ReviewerRequest) {
+  async requestReviewers(
+    repo: string,
+    number: number,
+    request: ReviewerRequest,
+  ) {
     this.requests.push([repo, number, request]);
   }
 }
@@ -194,9 +198,7 @@ describe("reviewer suggestions through createCore", () => {
     });
     expect(result.requestedReviewers).toEqual(["expert"]);
     expect(result.item.resolvedAt).toBeDefined();
-    expect(reviewers.requests).toEqual([
-      [repo.id, 42, { users: ["expert"] }],
-    ]);
+    expect(reviewers.requests).toEqual([[repo.id, 42, { users: ["expert"] }]]);
 
     // Later refreshes never suggest again for this PR.
     await core.commands.refresh();

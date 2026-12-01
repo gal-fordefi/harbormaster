@@ -43,7 +43,6 @@ import type { CoreCommands } from "./contracts/commands.js";
 import type { EnvironmentProbeAccess } from "./contracts/doctor.js";
 import type { CoreEvents } from "./contracts/events.js";
 import type { PullRequestAccess, VersionAccess } from "./contracts/github.js";
-import type { ReviewerAccess } from "./contracts/reviewers.js";
 import type { HarnessAdapter } from "./contracts/harness.js";
 import type {
   ImportPaneControl,
@@ -52,6 +51,7 @@ import type {
 } from "./contracts/import.js";
 import { type CoreLogger, noopCoreLogger } from "./contracts/logger.js";
 import type { OnboardingProbeAccess } from "./contracts/onboarding.js";
+import type { ReviewerAccess } from "./contracts/reviewers.js";
 import type {
   Clock,
   IdGenerator,

@@ -50,7 +50,6 @@ import type {
   PullRequestStatus,
   VersionAccess,
 } from "../contracts/github.js";
-import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   HarnessAdapter,
   HarnessDeliverCommand,
@@ -134,6 +133,7 @@ import type {
   ProbeOutcome,
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
+import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   Clock,
   ConfigAccess,
@@ -311,8 +311,8 @@ import {
   AutomationsRuntime,
 } from "./automations-runtime.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
-import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
+import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
@@ -3008,7 +3008,7 @@ export class CoreManager implements CoreCommands {
         ? { parent: { title: parentTask.title, id: parentTask.id } }
         : {}),
       ...(dependencyBranch ? { dependencyBranch } : {}),
-      ...(config.launch?.multiLensReview ?? DEFAULT_LAUNCH_MULTI_LENS_REVIEW
+      ...((config.launch?.multiLensReview ?? DEFAULT_LAUNCH_MULTI_LENS_REVIEW)
         ? { multiLensReview: true }
         : {}),
     });

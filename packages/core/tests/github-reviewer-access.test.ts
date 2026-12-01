@@ -182,7 +182,9 @@ describe("GithubReviewerAccess", () => {
               p1: {
                 nodes: [{ associatedPullRequests: { nodes: [historyPr(8)] } }],
               },
-              p2: { nodes: [{ associatedPullRequests: { nodes: [historyPr(9)] } }] },
+              p2: {
+                nodes: [{ associatedPullRequests: { nodes: [historyPr(9)] } }],
+              },
             },
           },
         },
@@ -201,12 +203,16 @@ describe("GithubReviewerAccess", () => {
     expect(arg(args, "p5")).toBe("f");
     expect(arg(args, "p6")).toBeUndefined();
     expect(arg(args, "n")).toBe("10");
-    expect(await access.mergedPullRequestsTouching("github.com/o/r", ["/"], 3)).toEqual([]);
+    expect(
+      await access.mergedPullRequestsTouching("github.com/o/r", ["/"], 3),
+    ).toEqual([]);
     expect(gh.calls).toHaveLength(1);
   });
 
   it("an empty repository has no history", async () => {
-    const gh = fakeGh(() => ({ data: { repository: { defaultBranchRef: null } } }));
+    const gh = fakeGh(() => ({
+      data: { repository: { defaultBranchRef: null } },
+    }));
     const access = new GithubReviewerAccess(gh.execute);
     expect(
       await access.mergedPullRequestsTouching("github.com/o/r", ["a"], 3),
@@ -258,9 +264,21 @@ describe("GithubReviewerAccess", () => {
               },
               reviews: {
                 nodes: [
-                  { state: "COMMENTED", author: { login: "me" }, commit: { oid: "old" } },
-                  { state: "APPROVED", author: { login: "alice" }, commit: { oid: "head1" } },
-                  { state: "APPROVED", author: { login: "x[bot]" }, commit: { oid: "head1" } },
+                  {
+                    state: "COMMENTED",
+                    author: { login: "me" },
+                    commit: { oid: "old" },
+                  },
+                  {
+                    state: "APPROVED",
+                    author: { login: "alice" },
+                    commit: { oid: "head1" },
+                  },
+                  {
+                    state: "APPROVED",
+                    author: { login: "x[bot]" },
+                    commit: { oid: "head1" },
+                  },
                 ],
               },
             },
@@ -277,8 +295,16 @@ describe("GithubReviewerAccess", () => {
               },
               reviews: {
                 nodes: [
-                  { state: "APPROVED", author: { login: "peer" }, commit: { oid: "old" } },
-                  { state: "COMMENTED", author: { login: "me" }, commit: { oid: "head2" } },
+                  {
+                    state: "APPROVED",
+                    author: { login: "peer" },
+                    commit: { oid: "old" },
+                  },
+                  {
+                    state: "COMMENTED",
+                    author: { login: "me" },
+                    commit: { oid: "head2" },
+                  },
                 ],
               },
             },
@@ -301,7 +327,9 @@ describe("GithubReviewerAccess", () => {
         },
       },
     }));
-    const hits = await new GithubReviewerAccess(gh.execute).searchReviewRequests();
+    const hits = await new GithubReviewerAccess(
+      gh.execute,
+    ).searchReviewRequests();
     expect(hits).toEqual([
       {
         repository: "github.com/org/repo",

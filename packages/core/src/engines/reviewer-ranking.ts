@@ -123,7 +123,8 @@ export function historyPaths(files: readonly string[], max = 4): string[] {
   }
   const byCount = (list: string[]) =>
     [...list].sort(
-      (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b),
+      (a, b) =>
+        (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b),
     );
   return [...byCount(subs), ...byCount(tops), ...roots.sort()].slice(0, max);
 }
@@ -186,7 +187,9 @@ class Tallies {
 }
 
 /** Ranked reviewer candidates for one PR (best first). */
-export function rankReviewers(input: ReviewerRankingInput): ReviewerCandidate[] {
+export function rankReviewers(
+  input: ReviewerRankingInput,
+): ReviewerCandidate[] {
   const limit = Math.min(
     Math.max(Math.trunc(input.limit ?? DEFAULT_REVIEWER_SUGGESTIONS), 1),
     MAX_REVIEWER_SUGGESTIONS,
@@ -328,8 +331,12 @@ export function rankReviewers(input: ReviewerRankingInput): ReviewerCandidate[] 
       const prFiles = new Set(pr.files);
       const dirs = meaningfulDirs(prFiles);
       const hitFiles = [...prFiles].filter((file) => fileSet.has(file)).sort();
-      const hitSubs = [...dirs.subDirs].filter((dir) => subDirs.has(dir)).sort();
-      const hitTops = [...dirs.topDirs].filter((dir) => topDirs.has(dir)).sort();
+      const hitSubs = [...dirs.subDirs]
+        .filter((dir) => subDirs.has(dir))
+        .sort();
+      const hitTops = [...dirs.topDirs]
+        .filter((dir) => topDirs.has(dir))
+        .sort();
       if (!hitFiles.length && !hitSubs.length && !hitTops.length) continue;
       const weight = hitFiles.length ? 4 : hitSubs.length ? 2 : 1;
       const dirLabels = hitSubs.length ? hitSubs : hitTops;

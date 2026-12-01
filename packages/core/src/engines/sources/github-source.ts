@@ -91,7 +91,8 @@ const REVIEWER_SETTINGS_SCHEMA = {
     type: "string",
     title: "Fallback reviewers",
     default: DEFAULT_GITHUB_REVIEWER_FALLBACK,
-    description: "Comma-separated GitHub logins suggested when history names nobody.",
+    description:
+      "Comma-separated GitHub logins suggested when history names nobody.",
   },
 } as const;
 
@@ -298,4 +299,3 @@ export function reviewRequestFacts(
     viewerReviewedHead: hit.viewerReviewedHead,
   };
 }
-
