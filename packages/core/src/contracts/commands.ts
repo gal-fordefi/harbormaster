@@ -70,6 +70,7 @@ import type {
   SetDefaultAgentInput,
 } from "./onboarding.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
+import type { ProposeCommitInput, ProposeCommitResult } from "./sign-gate.js";
 import type { BoardView, StageCommandsContract } from "./stages.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
@@ -823,6 +824,18 @@ export interface CoreCommands extends StageCommandsContract {
     taskId: string,
     outcome: { status: "done" | "blocked"; note?: string },
   ): Promise<ReportTaskOutcomeResult>;
+  /**
+   * The agent's proposed commit under `commitPolicy: "human-signs"`
+   * (`propose_commit`, docs/pr-ops-port/sign-gate.md): records the message
+   * in a file outside the worktree and posts (or replaces) the task's
+   * Priority "Ready to sign & push" inbox item with the staged diffstat.
+   * Never commits. Rejects when nothing is staged, the task is not a
+   * repository author task, or its repository's policy is `agent`.
+   */
+  proposeCommit(
+    taskId: string,
+    input: ProposeCommitInput,
+  ): Promise<ProposeCommitResult>;
   /** Liveness / turn / outcome snapshot of the task's agent session. */
   getPresence(taskId: string): Promise<PresenceStatus>;
   /** Messages awaiting the user's approval, oldest first. */

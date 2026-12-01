@@ -63,6 +63,7 @@ describe("settings description", () => {
         "launch.defaultHarness",
         "launch.defaultModel",
         "launch.bypassPermissions",
+        "launch.commitPolicy",
         "launch.maxConcurrent",
         "launch.maxNestingDepth",
         "captureAgentBrowser",
@@ -488,6 +489,7 @@ describe("settings commands and change reactions", () => {
     expect(settings.overriddenIn).toEqual({
       "launch.defaultHarness": 2,
       "launch.bypassPermissions": 2,
+      "launch.commitPolicy": 0,
     });
     expect(settings.harnesses.map((option) => option.id)).toEqual(
       expect.arrayContaining(["pi", "claude-code"]),

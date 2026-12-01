@@ -224,6 +224,35 @@ const reportStatus: ToolDefinition = {
   },
 };
 
+const proposeCommit: ToolDefinition = {
+  name: "propose_commit",
+  title: "Harbormaster propose commit",
+  description:
+    'Propose the commit message for your STAGED changes when this task\'s repository uses the "I sign and push" commit policy (your kickoff contract says so): stage with `git add` first and never run `git commit` or `git push` yourself. The user reviews the staged diff and message in the Harbormaster inbox and signs & pushes it; the draft pull request opens after the push. Calling it again replaces the earlier proposal. Then finish with report_status as usual. Only valid inside a Harbormaster task session.',
+  inputSchema: {
+    type: "object",
+    properties: {
+      message: {
+        type: "string",
+        description:
+          "The full commit message: a short subject line, a blank line, then the body.",
+      },
+    },
+    required: ["message"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands, caller }) {
+    const taskId = requireTaskCaller(caller, "propose_commit");
+    const message = readString(args, "message", true);
+    const result = await commands.proposeCommit(taskId, { message });
+    const { files, insertions, deletions } = result.staged;
+    return {
+      text: `Proposed a commit of ${files} staged file${files === 1 ? "" : "s"} (+${insertions} -${deletions}) on ${result.branch}. The user signs and pushes it from the inbox; do not commit or push yourself.`,
+      details: result,
+    };
+  },
+};
+
 const launchTask: ToolDefinition = {
   name: "launch_task",
   title: "Harbormaster launch task",
@@ -914,6 +943,7 @@ const importUndo: ToolDefinition = {
 /** Every tool, in display order. The MCP server and the CLI enumerate exactly this. */
 export const TOOL_CATALOG: readonly ToolDefinition[] = [
   reportStatus,
+  proposeCommit,
   launchTask,
   reviewPullRequest,
   subtaskStatus,

@@ -7,6 +7,7 @@ import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { registerTerminalSize } from "../lib/renderer-diagnostics";
+import { registerPaneWriter } from "../lib/task-shells";
 import {
   onTerminalFontSizeChange,
   terminalFontSize,
@@ -154,6 +155,7 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
 
     let unsubscribeData: (() => void) | undefined;
     let unsubscribeExit: (() => void) | undefined;
+    let unregisterWriter: (() => void) | undefined;
 
     // Tab title.
     const initialTitle = defaultTerminalTitle({ cwd, primary: isPrimary });
@@ -201,6 +203,13 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
         if (!receivedOutput) {
           receivedOutput = true;
           setHasReceivedOutput(true);
+          // A shell takes lines sent to its panel (lib/task-shells.ts) once
+          // it has printed something, so they reach a started shell.
+          if (!isPrimary) {
+            unregisterWriter = registerPaneWriter(props.api.id, (text) =>
+              window.harbormaster.terminal.write(id, text),
+            );
+          }
         }
       }, id);
       unsubscribeExit = window.harbormaster.terminal.onExit((event) => {
@@ -358,6 +367,7 @@ export function TerminalPane(props: IDockviewPanelProps): JSX.Element {
       integrations.dispose();
       unsubscribeData?.();
       unsubscribeExit?.();
+      unregisterWriter?.();
       unsubscribeA11y();
       unsubscribeFontSize();
       // Tab close / pane unmount: release (detach task primaries to the
