@@ -16,6 +16,7 @@ import type {
   TaskPullRequest,
   TaskState,
 } from "./model.js";
+import type { SlackAccess } from "./slack.js";
 import type {
   TaskEnvironment,
   TaskOutcome,
@@ -172,6 +173,12 @@ export interface SourceServices {
     /** Uncommitted changes in the task's git worktree; `undefined` without one; throws when git cannot be read. */
     worktreeDirty(taskId: string): Promise<boolean | undefined>;
   };
+  /**
+   * Slack Web API reads behind the `slack` source (docs/pr-ops-port/slack.md).
+   * Absent in hand-built runtimes; `hasToken()` is false until the user
+   * stores a token.
+   */
+  slack?: Pick<SlackAccess, "hasToken" | "whoAmI" | "threadReplies">;
 }
 
 /** What the github source reads per observed PR (a superset of `PullRequestStatus`). */

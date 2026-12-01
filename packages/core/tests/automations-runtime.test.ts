@@ -369,6 +369,7 @@ describe("automations runtime through createCore", () => {
       "harbormaster",
       "github",
       "version-endpoint",
+      "slack",
     ]);
     expect(addons[0]?.stages.map((stage) => stage.id)).toEqual([
       "review",
