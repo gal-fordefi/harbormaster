@@ -15,6 +15,7 @@ export * from "./import-codex-sessions-access.js";
 export * from "./import-cursor-chats-access.js";
 export * from "./import-herdr-access.js";
 export * from "./import-pi-sessions-access.js";
+export * from "./jira-rest-access.js";
 export * from "./json-config-access.js";
 export * from "./json-inbox-access.js";
 export * from "./json-message-access.js";

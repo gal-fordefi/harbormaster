@@ -1,0 +1,114 @@
+// Jira bridge contracts (docs/pr-ops-port/jira.md): the built-in `jira`
+// source's issue facts, the task's cached issue (the board chip), the
+// approval-gated `jiraApply` inbox button, and the Jira Cloud REST access
+// boundary. Plain types only; the REST client is access/jira-rest-access.ts,
+// key detection and proposal logic engines/jira.ts, the apply flow
+// manager/jira-runtime.ts.
+
+/** Where an issue lives: the Jira Cloud site and the account that reads it. */
+export interface JiraSite {
+  /** `https://acme.atlassian.net` (no trailing slash). */
+  siteUrl: string;
+  /** Atlassian account email; falls back to `HARBORMASTER_JIRA_EMAIL`. */
+  email?: string;
+}
+
+/** A status bucket, normalized from Jira's status category. */
+export type JiraStatusCategory = "todo" | "in-progress" | "done" | "unknown";
+
+/** One issue as the access layer reads it (Jira Cloud REST v3). */
+export interface JiraIssue {
+  key: string;
+  summary: string;
+  status: string;
+  statusCategory: JiraStatusCategory;
+  priority?: string;
+  assignee?: string;
+  issueType?: string;
+  /** Parent issue (the epic, on team-managed and modern company-managed projects). */
+  parent?: { key: string; summary?: string };
+  labels: string[];
+  /** `<siteUrl>/browse/<key>`. */
+  url: string;
+}
+
+/** One workflow transition available from the issue's current status. */
+export interface JiraTransition {
+  id: string;
+  /** The transition's own name ("Start review"). */
+  name: string;
+  /** The status it leads to ("In Review"). */
+  to: { name: string; statusCategory: JiraStatusCategory };
+}
+
+/** An Atlassian Document Format document (opaque at the type level). */
+export interface JiraAdfDocument {
+  type: "doc";
+  version: 1;
+  content: unknown[];
+}
+
+/**
+ * Resource Access: Jira Cloud REST v3. Credentials (email + API token) come
+ * from the macOS keychain (service `harbormaster-jira`, account = email) or
+ * `HARBORMASTER_JIRA_EMAIL` / `HARBORMASTER_JIRA_TOKEN`; they never appear in
+ * config, errors, or logs.
+ */
+export interface JiraAccess {
+  /** The issue, or `undefined` when it does not exist (or is not visible). */
+  issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
+  transitions(site: JiraSite, key: string): Promise<JiraTransition[]>;
+  /** Run a transition by id, or by its name / target status name (case-insensitive). */
+  transition(
+    site: JiraSite,
+    key: string,
+    transition: { id: string } | { name: string },
+  ): Promise<void>;
+  /** Add a comment: markdown-ish text (converted to ADF) or an ADF document. */
+  comment(
+    site: JiraSite,
+    key: string,
+    body: string | JiraAdfDocument,
+  ): Promise<{ id: string }>;
+}
+
+/** The task's issue as the board shows it (`Task.jira`, synced from the `jira` source's facts). */
+export interface TaskJiraIssue {
+  key: string;
+  summary?: string;
+  status: string;
+  statusCategory: JiraStatusCategory;
+  url: string;
+}
+
+/**
+ * `jiraApply` inbox button input (`InboxButton.with`). Nothing is written
+ * to Jira until the button is pressed.
+ */
+export interface JiraApplyInput {
+  key: string;
+  /** Target status name; absent / empty = comment only. */
+  status?: string;
+  /**
+   * `true`: post the default progress comment (built from `pr*`); a string:
+   * that text (markdown links, bold, code); absent / `false` / empty: none.
+   */
+  comment?: boolean | string;
+  prUrl?: string;
+  prNumber?: number;
+  /** `github.com/org/repo`. */
+  repository?: string;
+  prTitle?: string;
+  /** What happened: `merged` (default) or `landed` (fully deployed). */
+  event?: "merged" | "landed";
+}
+
+/** What pressing `jiraApply` did (`ResolveInboxItemResult.jira`). */
+export interface JiraApplyResult {
+  key: string;
+  /** The status moved to; absent when no transition ran. */
+  transitionedTo?: string;
+  commented: boolean;
+  /** One line for a toast / the audit log. */
+  detail: string;
+}

@@ -84,6 +84,11 @@ export const DEFAULT_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_GITHUB_SEARCH_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS = false;
 export const DEFAULT_GITHUB_WATCH_MENTIONS = false;
+/** The jira source's settings defaults (`sources.jira.settings.*`, engines/sources/jira-source.ts). */
+export const DEFAULT_JIRA_POLL_INTERVAL_MS = 5 * 60_000;
+export const DEFAULT_JIRA_REVIEW_STATUS = "In Review";
+export const DEFAULT_JIRA_DONE_STATUS = "Done";
+export const DEFAULT_JIRA_COMMENT_ON_DONE = true;
 
 /** Every UI-exposed setting that maps to a config key ("Settings in v1"). */
 export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
