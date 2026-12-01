@@ -286,6 +286,8 @@ export function InboxView({
             onShowBoard?.(result.taskIds ?? []);
           } else if (button?.action === "openAutomations") {
             onOpenAutomations?.();
+          } else if (button?.action === "jiraApply" && result.jira) {
+            pushToast(result.jira.detail, "success");
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {

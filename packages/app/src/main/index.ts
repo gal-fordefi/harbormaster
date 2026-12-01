@@ -138,6 +138,7 @@ import {
 import {
   githubHostsFromRepositoryIds,
   isAllowedExternalUrl,
+  jiraHostFromSiteUrl,
 } from "./external-url";
 import { FRAME_COOKIES_FILE, registerFrameCookieIpc } from "./frame-cookies";
 import {
@@ -2585,13 +2586,20 @@ function registerShellIpc(): void {
     async (_event, url: unknown): Promise<boolean> => {
       if (!isAllowedExternalUrl(url)) {
         // Not github.com: allow a GitHub Enterprise host only when a
-        // discovered repository actually lives there (looked up on demand).
-        const repositories = await core.commands
-          .listRepositories()
-          .catch(() => []);
-        const hosts = githubHostsFromRepositoryIds(
-          repositories.map((repo) => repo.id),
+        // discovered repository actually lives there, and the configured
+        // Jira site (both looked up on demand).
+        const [repositories, settings] = await Promise.all([
+          core.commands.listRepositories().catch(() => []),
+          core.commands.getSettings().catch(() => undefined),
+        ]);
+        const jiraHost = jiraHostFromSiteUrl(
+          settings?.sources.find((source) => source.id === "jira")?.settings
+            .siteUrl,
         );
+        const hosts = [
+          ...githubHostsFromRepositoryIds(repositories.map((repo) => repo.id)),
+          ...(jiraHost ? [jiraHost] : []),
+        ];
         if (!isAllowedExternalUrl(url, hosts)) return false;
       }
       try {

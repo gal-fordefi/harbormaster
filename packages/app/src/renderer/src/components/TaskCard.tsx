@@ -27,6 +27,7 @@ import {
 import { cardUsageLine } from "../lib/usage";
 import { useNow } from "../lib/use-now";
 import { cn } from "../lib/utils";
+import { JiraChip } from "./JiraChip";
 import { prBadgeLabel, prBadgeVariant } from "./pr-badge";
 import { RepoChip } from "./RepoChip";
 import { Badge } from "./ui/badge";
@@ -351,6 +352,7 @@ function TaskCardFace({
         dropped ||
         launchMarker ||
         task.pr ||
+        task.jira ||
         messaging.waitingOnParent ||
         messaging.approvalsWaiting > 0 ||
         messaging.childQuestionsWaiting > 0 ||
@@ -459,6 +461,7 @@ function TaskCardFace({
               {prBadgeLabel(task.pr)}
             </Badge>
           )}
+          <JiraChip task={task} />
         </div>
       )}
     </Card>
