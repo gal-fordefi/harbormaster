@@ -613,7 +613,10 @@ describe("the shipped files", () => {
       "reviewer-pr-closed",
     ]);
     expect(ids("types/chat.yaml")).toEqual([]);
-    expect(ids("general.yaml")).toEqual(["review-requested-inbox"]);
+    expect(ids("general.yaml")).toEqual([
+      "review-requested-inbox",
+      "slack-reply-resume",
+    ]);
   });
 
   it("legacy mover variants keep only their automations", () => {
@@ -642,7 +645,7 @@ describe("the shipped files", () => {
     expect(
       only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),
     ).toMatchObject({
-      "general.yaml": [],
+      "general.yaml": ["slack-reply-resume"],
     });
   });
 });

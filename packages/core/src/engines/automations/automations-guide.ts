@@ -307,6 +307,9 @@ Built-in sources and entities:
   \`url\`, \`title\`, \`author\`. No task.
 - \`version-endpoint.deployment.*\`: a task in a deploy stage whose environment is
   hooked to \`version-endpoint\`.
+- \`slack.thread.*\`: the Slack thread a task waits on (its Slack stage
+  \`permalink\`, or a permalink in its title); needs a Slack token
+  (docs/pr-ops-port/slack.md). A new reply is \`slack.thread.latestReplyAtChanged\`.
 - \`harbormaster.task.*\`: the board itself (\`phase\`, \`type\`, \`stage\`, \`outcome\`,
   \`environment\`, \`repository\`, \`branch\`, \`pipeline\`): \`harbormaster.task.phaseChanged\`,
   \`.stageChanged\`, \`.typeChanged\`, \`.outcomeChanged\`, \`.environmentChanged\`. It fires
@@ -344,6 +347,10 @@ ${taskFields}
     ids), \`agent\` (\`"working"\` | \`"idle"\` | \`"your-move"\` | \`"error"\` |
     \`"stopped"\`), and \`facts.harbormaster["worktree.dirty"]\` (boolean; \`null\` unless
     the task is In progress with a git worktree; use brackets: the key has a dot).
+  - \`facts.slack\`: \`permalink\`, \`channelId\`, \`threadTs\`, \`replyCount\`,
+    \`latestReplyAt\`, \`latestReplyTs\`, \`latestReplyBy\`, \`latestReplyIsViewer\`
+    (the reply is your own), \`latestReplyText\` (≤ 500 characters); reply fields
+    are \`null\` before the first reply.
   - Addon sources appear under their own id.
 - \`repo\`: the task's repository or \`null\`: \`repo.id\`,
   \`repo.deployment.environments\` (each \`id\`, \`label\`, \`hook\`, \`options\`).
