@@ -210,7 +210,13 @@
         "action": {
           "anyOf": [
             {
-              "enum": ["move", "inbox", "createTask", "message"]
+              "enum": [
+                "move",
+                "inbox",
+                "createTask",
+                "message",
+                "suggestReviewers"
+              ]
             },
             {
               "$ref": "#/definitions/jsRef"
@@ -286,6 +292,22 @@
             "properties": {
               "with": {
                 "$ref": "#/definitions/messageInput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "suggestReviewers"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "$ref": "#/definitions/suggestReviewersInput"
               }
             }
           }
@@ -375,7 +397,13 @@
                 "minLength": 1
               },
               "action": {
-                "enum": ["openTask", "createTask", "dismiss", "snooze"]
+                "enum": [
+                  "openTask",
+                  "createTask",
+                  "dismiss",
+                  "snooze",
+                  "requestReviewers"
+                ]
               },
               "with": {
                 "type": "object"
@@ -461,6 +489,26 @@
         },
         "to": {
           "type": "string"
+        }
+      }
+    },
+    "suggestReviewersInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "Candidates offered (default 3, at most 5).",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[\\s\\S]+\\}$"
+            }
+          ]
         }
       }
     }

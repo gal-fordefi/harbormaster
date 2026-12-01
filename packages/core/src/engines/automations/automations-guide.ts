@@ -13,6 +13,7 @@ import type {
   MessageActionInput,
   StageMoveActionInput,
 } from "../../contracts/automations.js";
+import type { SuggestReviewersActionInput } from "../../contracts/reviewers.js";
 import { pullRequestFacts } from "../sources/github-source.js";
 import { AUTOMATIONS_SCHEMA } from "./automations-schema.js";
 
@@ -64,7 +65,7 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   body: "markdown body",
   priority: "`false` files it under Other instead of Priority (default `true`)",
   buttons:
-    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
+    "list of `{ label, action: openTask | createTask | dismiss | snooze | requestReviewers, with? }` (`createTask`'s `with` = the createTask fields; `requestReviewers`' = `{ repository, pullRequest, reviewers?, teams? }`, run only on the click)",
 };
 
 const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
@@ -83,11 +84,17 @@ const MESSAGE_FIELDS: Record<keyof MessageActionInput, string> = {
   to: "target task id (default: the event's task)",
 };
 
+const SUGGEST_REVIEWERS_FIELDS: Record<keyof SuggestReviewersActionInput, string> =
+  {
+    limit: "candidates offered (default 3, at most 5)",
+  };
+
 const ACTION_FIELDS: Record<string, Record<string, string>> = {
   move: MOVE_FIELDS,
   inbox: INBOX_FIELDS,
   createTask: CREATE_TASK_FIELDS,
   message: MESSAGE_FIELDS,
+  suggestReviewers: SUGGEST_REVIEWERS_FIELDS,
 };
 
 const ACTION_SUMMARY: Record<string, string> = {
@@ -95,6 +102,8 @@ const ACTION_SUMMARY: Record<string, string> = {
   inbox: "add an item to the inbox",
   createTask: "create a task",
   message: "send a message to a task's agent session",
+  suggestReviewers:
+    "for the event's author task: an inbox item ranking who should review its PR (from the changed files' history and CODEOWNERS), one `Request @login` button each; nothing is requested until a button is clicked, and a PR is suggested for once",
 };
 
 /** Built-in action names, from the schema's `action` enum. */

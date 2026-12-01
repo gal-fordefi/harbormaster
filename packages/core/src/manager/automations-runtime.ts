@@ -46,6 +46,7 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type { CoreLogger } from "../contracts/logger.js";
+import type { SuggestReviewersActionInput } from "../contracts/reviewers.js";
 import type { GlobalConfig, Task } from "../contracts/model.js";
 import type { ConfigAccess } from "../contracts/services.js";
 import type { TaskTypeDefinition } from "../contracts/stages.js";
@@ -140,6 +141,12 @@ export interface AutomationActionExecutor {
   ): Promise<ActionResult>;
   message(
     input: MessageActionInput,
+    provenance: ActionProvenance,
+  ): Promise<ActionResult>;
+  /** Absent: the action is skipped (no GitHub reviewer access). */
+  suggestReviewers?(
+    task: Task,
+    input: SuggestReviewersActionInput,
     provenance: ActionProvenance,
   ): Promise<ActionResult>;
 }
@@ -354,7 +361,11 @@ export class AutomationsRuntime {
           : undefined;
       const from = before ? movedFrom(before) : undefined;
       const result = await this.execute(action, tasksById, input, warnings);
-      if (result.outcome === "applied" && action.action !== "inbox") {
+      if (
+        result.outcome === "applied" &&
+        action.action !== "inbox" &&
+        action.action !== "suggestReviewers"
+      ) {
         changed = true;
       }
       const taskId = action.candidate.taskId;
@@ -1048,6 +1059,26 @@ export class AutomationsRuntime {
             action.with as unknown as MessageActionInput,
             provenance,
           );
+        case "suggestReviewers": {
+          const task = action.candidate.taskId
+            ? tasksById.get(action.candidate.taskId)
+            : undefined;
+          if (!task) {
+            return { outcome: "skipped", detail: "no task", reason: "no task" };
+          }
+          if (!input.executor.suggestReviewers) {
+            return {
+              outcome: "skipped",
+              detail: "reviewer suggestions need GitHub access",
+              reason: "not available",
+            };
+          }
+          return await input.executor.suggestReviewers(
+            task,
+            (action.with ?? {}) as SuggestReviewersActionInput,
+            provenance,
+          );
+        }
         default:
           return {
             outcome: "skipped",

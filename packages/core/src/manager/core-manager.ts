@@ -50,6 +50,7 @@ import type {
   PullRequestStatus,
   VersionAccess,
 } from "../contracts/github.js";
+import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   HarnessAdapter,
   HarnessDeliverCommand,
@@ -149,10 +150,11 @@ import type {
   TaskStateAccess,
   WorkspaceBindingAccess,
 } from "../contracts/services.js";
-import type {
-  SettingsHarnessOption,
-  SettingsPatch,
-  SettingsSnapshot,
+import {
+  DEFAULT_LAUNCH_MULTI_LENS_REVIEW,
+  type SettingsHarnessOption,
+  type SettingsPatch,
+  type SettingsSnapshot,
 } from "../contracts/settings.js";
 import type {
   BoardView,
@@ -309,6 +311,7 @@ import {
   AutomationsRuntime,
 } from "./automations-runtime.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
+import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
@@ -333,6 +336,8 @@ export interface CoreManagerDependencies {
   /** Prompt files and plugin dirs launches leave for the agent; removed on Done and delete (`createCore` supplies it). */
   launchFiles?: LaunchFilesAccess;
   pullRequests: PullRequestAccess;
+  /** GitHub reads behind reviewer suggestions and the `requestReviewers` button (docs/pr-ops-port/reviewers.md); absent = no suggestions. */
+  reviewers?: ReviewerAccess;
   versions: VersionAccess;
   /**
    * Task-messaging storage (log, doorbell, attachment copies). Optional so
@@ -527,6 +532,8 @@ export class CoreManager implements CoreCommands {
 
   /** The automations engine's tick/check/list workflow (see manager/automations-runtime.ts). */
   private readonly rules: AutomationsRuntime | undefined;
+  /** Reviewer suggestions and requests (see manager/reviewers-runtime.ts). */
+  private readonly reviewerSuggestions: ReviewersRuntime;
   /** Operation log (see contracts/logger.ts). */
   private readonly log: CoreLogger;
   /** `new` session launches waiting for their session file (see session-file-watch.ts). */
@@ -642,6 +649,12 @@ export class CoreManager implements CoreCommands {
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
+    this.reviewerSuggestions = new ReviewersRuntime({
+      ...(deps.reviewers ? { access: deps.reviewers } : {}),
+      config: () => deps.config.load(),
+      listInbox: () => this.requireInbox().list(),
+      addInboxItem: (fields) => this.addInboxItem(fields),
+    });
     this.rules = deps.rules
       ? new AutomationsRuntime({
           automations: deps.rules.files,
@@ -688,6 +701,13 @@ export class CoreManager implements CoreCommands {
                 ? {
                     searchPullRequests: (query: string) =>
                       deps.pullRequests.searchPullRequests?.(query) ??
+                      Promise.resolve([]),
+                  }
+                : {}),
+              ...(deps.reviewers
+                ? {
+                    searchReviewRequests: () =>
+                      deps.reviewers?.searchReviewRequests() ??
                       Promise.resolve([]),
                   }
                 : {}),
@@ -2988,6 +3008,9 @@ export class CoreManager implements CoreCommands {
         ? { parent: { title: parentTask.title, id: parentTask.id } }
         : {}),
       ...(dependencyBranch ? { dependencyBranch } : {}),
+      ...(config.launch?.multiLensReview ?? DEFAULT_LAUNCH_MULTI_LENS_REVIEW
+        ? { multiLensReview: true }
+        : {}),
     });
     const prompt = await this.adoptAttachments(
       id,
@@ -3604,6 +3627,8 @@ export class CoreManager implements CoreCommands {
         });
         return { outcome: "applied", detail: result.message.id };
       },
+      suggestReviewers: (task, input, provenance) =>
+        this.reviewerSuggestions.suggest(task, input, provenance),
     };
   }
 
@@ -5496,6 +5521,7 @@ export class CoreManager implements CoreCommands {
     let taskId: string | undefined;
     let taskIds: string[] | undefined;
     let undo: UndoImportResult | undefined;
+    let requestedReviewers: string[] | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5552,6 +5578,8 @@ export class CoreManager implements CoreCommands {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
       }
       undo = await this.undoImport(button.with.batchId);
+    } else if (button?.action === "requestReviewers") {
+      requestedReviewers = await this.reviewerSuggestions.request(button.with);
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5564,6 +5592,7 @@ export class CoreManager implements CoreCommands {
       ...(taskId ? { taskId } : {}),
       ...(taskIds ? { taskIds } : {}),
       ...(undo ? { undo } : {}),
+      ...(requestedReviewers ? { requestedReviewers } : {}),
     };
   }
 

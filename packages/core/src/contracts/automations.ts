@@ -16,6 +16,7 @@ import type {
   TaskPullRequest,
   TaskState,
 } from "./model.js";
+import type { ReviewRequestHit } from "./reviewers.js";
 import type {
   TaskEnvironment,
   TaskOutcome,
@@ -156,6 +157,8 @@ export interface SourceServices {
     ): Promise<Array<{ oid: string; subject: string }>>;
     /** Open PRs matching a GitHub search query (`review-requested:@me`, `mentions:@me`); absent when the backend cannot search. */
     searchPullRequests?(query: string): Promise<SearchedPullRequest[]>;
+    /** Open PRs requesting the viewer's review, with how they asked (the `reviewRequest` filters); absent = the plain search. */
+    searchReviewRequests?(): Promise<ReviewRequestHit[]>;
   };
   http: {
     /** GET a small text document (cached ~5 minutes per URL). */
@@ -185,6 +188,8 @@ export interface SourcePullRequestFacts {
   humanFeedbackOnHead?: boolean;
   reviewRequested: boolean;
   reviewSubmitted: boolean;
+  /** A human other than the author submitted a review (bots excluded, unlike `reviewSubmitted`). */
+  humanReviewSubmitted?: boolean;
   headRefOid?: string;
   mergeCommit?: { oid: string; targetBranch?: string };
   mergedAt?: string;
@@ -392,7 +397,12 @@ export interface InboxActionInput {
   priority?: boolean;
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze";
+    action:
+      | "openTask"
+      | "createTask"
+      | "dismiss"
+      | "snooze"
+      | "requestReviewers";
     with?: Record<string, unknown>;
   }>;
 }

@@ -337,7 +337,7 @@ describe("automations runtime through createCore", () => {
         entry.file.automations.length,
       ]),
     ).toEqual([
-      ["development", true, "types/development.yaml", [], 7],
+      ["development", true, "types/development.yaml", [], 8],
       ["review", true, "types/review.yaml", [], 2],
       ["chat", true, "types/chat.yaml", [], 0],
     ]);

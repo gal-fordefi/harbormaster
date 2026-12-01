@@ -137,6 +137,7 @@ describe("planning the migration", () => {
       "pr-merged-enter-deploy",
       "review-requested-enter-review",
       "pr-approved",
+      "suggest-reviewers",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
     ]);
@@ -252,6 +253,7 @@ describe("planning the migration", () => {
     // The user had no defaults: the type files get all of theirs back (they were "deleted").
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
+      "suggest-reviewers",
     ]);
   });
 

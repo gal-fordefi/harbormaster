@@ -18,7 +18,9 @@ export interface InboxButton {
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
    * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
-   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
+   * `requestReviewers`: requests reviews on GitHub (`with` = `RequestReviewersButtonInput`)
+   * and resolves the item (the logins come back as `requestedReviewers`).
    */
   action:
     | "openTask"
@@ -27,7 +29,8 @@ export interface InboxButton {
     | "snooze"
     | "showBoard"
     | "undoImport"
-    | "openAutomations";
+    | "openAutomations"
+    | "requestReviewers";
   with?: Record<string, unknown>;
 }
 
@@ -109,6 +112,8 @@ export interface ResolveInboxItemResult {
   taskIds?: string[];
   /** `undoImport`: what the undo removed and kept. */
   undo?: UndoImportResult;
+  /** `requestReviewers`: the logins and team slugs that were asked. */
+  requestedReviewers?: string[];
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

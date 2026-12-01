@@ -342,8 +342,14 @@ describe("GithubReviewerAccess", () => {
     );
   });
 
-  it("the search rejects a payload without a viewer (the e2e fake gh's empty answer)", async () => {
-    const gh = fakeGh(() => ({ data: { repository: {} } }));
+  it("the search reads no result as no hits (the e2e fake gh), but rejects results without a viewer", async () => {
+    for (const payload of [[], { data: { repository: {} } }]) {
+      const gh = fakeGh(() => payload);
+      expect(
+        await new GithubReviewerAccess(gh.execute).searchReviewRequests(),
+      ).toEqual([]);
+    }
+    const gh = fakeGh(() => ({ data: { search: { nodes: [] } } }));
     await expect(
       new GithubReviewerAccess(gh.execute).searchReviewRequests(),
     ).rejects.toThrow(/review-request search/);

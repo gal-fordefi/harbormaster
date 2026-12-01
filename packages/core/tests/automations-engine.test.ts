@@ -604,6 +604,7 @@ describe("the shipped files", () => {
       "review-changes-requested",
       "review-requested-enter-review",
       "pr-approved",
+      "suggest-reviewers",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",

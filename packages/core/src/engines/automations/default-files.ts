@@ -145,6 +145,25 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
 `,
   },
   {
+    id: "suggest-reviewers",
+    scope: "development",
+    mover: "github-review",
+    yaml: `  # Your PR is open (not a draft) and nobody is asked to review it yet: one
+  # inbox item per PR ranking who knows the changed files, with a
+  # "Request @login" button each. Nothing is requested until you click.
+  - id: suggest-reviewers
+    label: Suggest reviewers
+    on: github.pr.*
+    if: >-
+      task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github && facts.github.state == "open" &&
+      facts.github.?reviewersRequested.orValue(true) == false
+    do:
+      - action: suggestReviewers
+        with: { limit: 3 }
+`,
+  },
+  {
     id: "deploy-adopt-first-stage",
     scope: "development",
     mover: "deployment-pipeline",

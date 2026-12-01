@@ -572,6 +572,9 @@ export class GithubPrAccess implements PullRequestAccess {
       ...(humanFeedbackOnHead === undefined ? {} : { humanFeedbackOnHead }),
       reviewRequested: reviewRequestCount > 0,
       reviewSubmitted: (pr.reviews?.length ?? 0) > 0,
+      humanReviewSubmitted: (pr.reviews ?? []).some(
+        (review) => !isBotReview(review) && !isAuthorReview(pr, review),
+      ),
       ...(pr.headRefOid ? { headRefOid: pr.headRefOid } : {}),
       ...(pr.state === "MERGED" && pr.mergeCommit?.oid
         ? {

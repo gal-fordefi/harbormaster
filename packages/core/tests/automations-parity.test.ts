@@ -294,9 +294,15 @@ class RulesBoard {
   readonly audit: AuditEntry[] = [];
   /** Every stage the automations moved the task to, in order. */
   readonly stages: string[] = [];
+  /** Every `suggestReviewers` call (only with `recordSuggestions`). */
+  readonly suggested: Array<{ taskId: string; limit: unknown }> = [];
   private world: World | undefined;
   private readonly runtime: AutomationsRuntime;
-  constructor(initial: Task, files = shippedFiles()) {
+  constructor(
+    initial: Task,
+    files = shippedFiles(),
+    private readonly recordSuggestions = false,
+  ) {
     this.task = structuredClone(initial);
     this.runtime = new AutomationsRuntime({
       automations: inertAutomationsFiles(files),
@@ -390,6 +396,14 @@ class RulesBoard {
         inbox: async () => ({ outcome: "applied" }),
         createTask: async () => ({ outcome: "applied" }),
         message: async () => ({ outcome: "applied" }),
+        ...(this.recordSuggestions
+          ? {
+              suggestReviewers: async (task: Task, input: { limit?: unknown }) => {
+                this.suggested.push({ taskId: task.id, limit: input.limit });
+                return { outcome: "applied" as const };
+              },
+            }
+          : {}),
       },
     });
     expect(result.warnings).toEqual([]);
@@ -736,6 +750,49 @@ describe("the new PR approved automation (not in the movers)", () => {
       reviewSubmitted: true,
     });
     expect(board.stages).toEqual(["in-progress"]);
+  });
+});
+
+describe("the suggest-reviewers automation (not in the movers)", () => {
+  async function run(initial: Task, prs: Array<Partial<PullRequestStatus>>) {
+    const board = new RulesBoard(initial, shippedFiles(new Set()), true);
+    for (const pr of prs) {
+      await board.tick({ step: { pr }, pipeline: undefined }, status(pr));
+    }
+    return board;
+  }
+
+  it("suggests once for an open author PR nobody is asked to review, with limit 3", async () => {
+    const board = await run(baseTask("working"), [{}, {}]);
+    expect(board.suggested).toEqual([{ taskId: "t1", limit: 3 }]);
+    expect(board.stages).toEqual([]);
+  });
+
+  it("a bot-only review still counts as nobody asked", async () => {
+    const board = await run(baseTask("working"), [
+      { reviewSubmitted: true, humanReviewSubmitted: false },
+    ]);
+    expect(board.suggested).toHaveLength(1);
+  });
+
+  it("a draft marked ready gets its suggestion then", async () => {
+    const board = await run(baseTask("working"), [{ isDraft: true }, {}]);
+    expect(board.suggested).toHaveLength(1);
+  });
+
+  it("not for drafts, merged PRs, requested reviewers or a human review", async () => {
+    for (const pr of [
+      { isDraft: true },
+      {
+        state: "MERGED" as const,
+        mergeCommit: { oid: MERGE, targetBranch: "main", url: "x" },
+      },
+      { reviewRequested: true },
+      { reviewSubmitted: true, humanReviewSubmitted: true },
+    ] as Array<Partial<PullRequestStatus>>) {
+      const board = await run(baseTask("working"), [pr]);
+      expect(board.suggested).toEqual([]);
+    }
   });
 });
 

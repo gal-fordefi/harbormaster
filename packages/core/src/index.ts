@@ -12,6 +12,7 @@ import {
   CodexSessionsReader,
   CursorChatsReader,
   GithubPrAccess,
+  GithubReviewerAccess,
   HttpVersionAccess,
   ImportHerdrAccess,
   JsonConfigAccess,
@@ -42,6 +43,7 @@ import type { CoreCommands } from "./contracts/commands.js";
 import type { EnvironmentProbeAccess } from "./contracts/doctor.js";
 import type { CoreEvents } from "./contracts/events.js";
 import type { PullRequestAccess, VersionAccess } from "./contracts/github.js";
+import type { ReviewerAccess } from "./contracts/reviewers.js";
 import type { HarnessAdapter } from "./contracts/harness.js";
 import type {
   ImportPaneControl,
@@ -81,6 +83,12 @@ export interface CoreOptions {
   ids?: IdGenerator;
   /** Overrides the gh-CLI-backed GitHub access; tests inject a fake `Execute` here instead of `GithubPrAccess()`'s default real `gh`. */
   pullRequests?: PullRequestAccess;
+  /**
+   * Overrides the gh-backed reviewer-suggestion access. Defaults to the real
+   * one only when `pullRequests` is not overridden, so a test with a fake
+   * GitHub never reaches the real `gh` through reviewer suggestions.
+   */
+  reviewers?: ReviewerAccess;
   /** Overrides the HTTPS version-endpoint access; tests inject a fake fetch here instead of `HttpVersionAccess()`'s default real `fetch`. */
   versions?: VersionAccess;
   /** Overrides the Pi harness adapter (presence + messaging capabilities); tests inject a fake presence/capabilities here. Defaults to a `PiHarnessAdapter` on the same state dir and clock. */
@@ -172,6 +180,9 @@ export function createCore(options: CoreOptions = {}): Core {
     options.pullRequests ?? new GithubPrAccess(),
     logger,
   );
+  const reviewers =
+    options.reviewers ??
+    (options.pullRequests ? undefined : new GithubReviewerAccess());
   const versions = options.versions ?? new HttpVersionAccess();
 
   const clock = options.clock ?? new SystemClock();
@@ -219,6 +230,7 @@ export function createCore(options: CoreOptions = {}): Core {
     scratch,
     launchFiles: new LocalLaunchFilesAccess(paths),
     pullRequests,
+    ...(reviewers ? { reviewers } : {}),
     versions,
     messages,
     harness,

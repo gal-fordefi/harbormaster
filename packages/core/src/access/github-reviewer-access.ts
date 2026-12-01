@@ -262,8 +262,10 @@ export class GithubReviewerAccess implements ReviewerAccess {
         };
       }
     ).data;
-    const viewer = data?.viewer?.login;
-    if (!viewer || !data?.search) {
+    // No search result reads as no hits, like GithubPrAccess.searchPullRequests.
+    if (!data?.search) return [];
+    const viewer = data.viewer?.login;
+    if (!viewer) {
       throw new Error("Unexpected GitHub review-request search payload");
     }
     const hits: ReviewRequestHit[] = [];
