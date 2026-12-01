@@ -264,6 +264,34 @@ describe("automations ops and their aliases", () => {
     ]);
   });
 
+  it("task_hold sets and clears a task's hold (booleans or their CLI strings)", async () => {
+    const calls: Array<[string, boolean]> = [];
+    const commands = {
+      setTaskHold: async (taskId: string, hold: boolean) => {
+        calls.push([taskId, hold]);
+        return { id: taskId, title: "Widget", ...(hold ? { hold } : {}) };
+      },
+    } as unknown as CoreCommands;
+    const on = await dispatchOpCall(commands, "task_hold", {
+      task: "t-1",
+      hold: true,
+    });
+    expect(on.text).toBe('"Widget" is on hold: PR care leaves it alone.');
+    expect(on.details).toEqual({ taskId: "t-1", hold: true });
+    const off = await dispatchOpCall(commands, "task_hold", {
+      task: "t-1",
+      hold: "false",
+    });
+    expect(off.text).toBe('"Widget" is no longer on hold.');
+    expect(calls).toEqual([
+      ["t-1", true],
+      ["t-1", false],
+    ]);
+    await expect(
+      dispatchOpCall(commands, "task_hold", { task: "t-1" }),
+    ).rejects.toThrow(/hold must be true or false/);
+  });
+
   it("an unknown op still lists the available names (the new ones)", async () => {
     await expect(
       dispatchOpCall(fakeCommands([]), "constructor", {}),

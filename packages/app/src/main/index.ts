@@ -1476,6 +1476,9 @@ function registerCoreIpc(): void {
     (_event, taskId: string, parentTaskId: string | null) =>
       core.commands.setTaskParent(taskId, parentTaskId),
   );
+  ipcMain.handle("core:setTaskHold", (_event, taskId: string, hold: boolean) =>
+    core.commands.setTaskHold(taskId, hold),
+  );
   // Costs (docs/costs.md): read-only usage rows and the popover's
   // one-task recompute (which persists and pushes board-changed itself).
   ipcMain.handle(

@@ -212,6 +212,12 @@ describe("automationConditionView", () => {
 });
 
 describe("the shipped default automations", () => {
+  const prCareGuard = [
+    "task.pr != null",
+    'task.pr.role == "author"',
+    "!task.hold",
+    "facts.github.?blocked.orValue(false) != true",
+  ];
   const expected: Record<string, CelOutline | undefined> = {
     "pr-merged-no-deploy": all(
       'task.targetEnvironment == "none"',
@@ -262,6 +268,7 @@ describe("the shipped default automations", () => {
       'facts.github.state != "draft"',
       '!(facts.github.reviewDecision == "changes_requested" && facts.github.changesRequestedOnHead != false)',
       "facts.github.humanFeedbackOnHead != true",
+      "facts.prcare.?ciFailing.orValue(false) != true",
       any(
         "facts.github.reviewRequested == true",
         "facts.github.reviewSubmitted == true",
@@ -274,6 +281,7 @@ describe("the shipped default automations", () => {
       '"state" in facts.github',
       'facts.github.state != "merged"',
       'facts.github.state != "draft"',
+      "facts.prcare.?ciFailing.orValue(false) != true",
       'facts.github.reviewDecision == "approved"',
     ),
     "suggest-reviewers": all(
@@ -283,6 +291,18 @@ describe("the shipped default automations", () => {
       'facts.github.state == "open"',
       "facts.github.?reviewersRequested.orValue(true) == false",
     ),
+    "pr-care-fix-ci": all("event.data.to != null", ...prCareGuard),
+    "pr-care-resolve-conflicts": all("event.data.to != null", ...prCareGuard),
+    "pr-care-review-threads": all("event.data.to != null", ...prCareGuard),
+    "pr-care-ci-back-to-work": all(
+      'task.phase == "waiting"',
+      'task.stage != "deploying"',
+      "facts.prcare.?ciFailing.orValue(false) == true",
+      ...prCareGuard,
+    ),
+    "pr-care-ci-gave-up": all("event.data.to == true", "task != null"),
+    "pr-care-conflicts-gave-up": all("event.data.to == true", "task != null"),
+    "pr-care-threads-gave-up": all("event.data.to == true", "task != null"),
     "deploy-adopt-first-stage": all(
       'task.stage == "deploying"',
       any("task.environment == null", 'task.environment.id == "__production"'),

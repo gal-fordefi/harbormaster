@@ -587,6 +587,8 @@ export interface CoreCommands extends StageCommandsContract {
     taskId: string,
     target: string | null,
   ): Promise<Task>;
+  /** Put a task on hold (`true`) or release it: the PR care automations skip a held task (docs/pr-ops-port/pr-care.md). */
+  setTaskHold(taskId: string, hold: boolean): Promise<Task>;
   /** Current effective launch settings (`GlobalConfig.launch`, defaulted), for a frontend to show/enforce the concurrency cap without touching config files. */
   getLaunchSettings(repositoryId?: string): Promise<LaunchSettings>;
   /**

@@ -581,6 +581,16 @@ describe("type files", () => {
   });
 });
 
+const PR_CARE_IDS = [
+  "pr-care-fix-ci",
+  "pr-care-ci-back-to-work",
+  "pr-care-ci-gave-up",
+  "pr-care-resolve-conflicts",
+  "pr-care-conflicts-gave-up",
+  "pr-care-review-threads",
+  "pr-care-threads-gave-up",
+];
+
 describe("the shipped files", () => {
   const parsed = Object.fromEntries(
     Object.entries(defaultAutomationFiles()).map(([file, body]) => [
@@ -610,6 +620,7 @@ describe("the shipped files", () => {
       "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      ...PR_CARE_IDS,
       "jira-propose-review",
       "jira-propose-done",
     ]);
@@ -650,6 +661,7 @@ describe("the shipped files", () => {
       "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      ...PR_CARE_IDS,
       "jira-propose-review",
       "jira-propose-done",
     ]);

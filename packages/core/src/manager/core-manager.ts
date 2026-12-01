@@ -330,6 +330,7 @@ import {
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { JiraRuntime } from "./jira-runtime.js";
+import { setTaskHold } from "./pr-care-runtime.js";
 import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
@@ -3262,6 +3263,17 @@ export class CoreManager implements CoreCommands {
     target: string | null,
   ): Promise<Task> {
     return this.targets.set(taskId, target);
+  }
+
+  async setTaskHold(taskId: string, hold: boolean): Promise<Task> {
+    const task = await setTaskHold(
+      this.deps.tasks,
+      taskId,
+      hold,
+      this.deps.clock.now(),
+    );
+    await this.publishTaskChange(task);
+    return task;
   }
 
   async listDescendants(taskId: string): Promise<Task[]> {

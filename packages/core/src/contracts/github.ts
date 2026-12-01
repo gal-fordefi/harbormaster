@@ -55,10 +55,18 @@ export interface PullRequestStatus {
   title?: string;
   /** The PR's base branch. Reported by `view` only (not by the refresh lookups). */
   baseRefName?: string;
-  /** The PR's description (Markdown); read for its `target-env:` tag. */
+  /** The PR's description (Markdown); read for its `target-env:` tag and blocker lines. Batched lookups only. */
   body?: string;
   /** The PR's label names. */
   labels?: string[];
+  /** GitHub's `mergeable`, lowercased (`conflicting`: merge conflicts with the base). Batched lookups only. */
+  mergeable?: "mergeable" | "conflicting" | "unknown";
+  /** Names of the head commit's failing checks, sorted (newest run per name). Batched lookups only. */
+  failingChecks?: string[];
+  /** GitHub Actions run ids of the failing checks (`gh run view <id> --log-failed`), sorted. */
+  failingRunIds?: string[];
+  /** Unresolved review threads the viewer (the `gh` user) has not commented in. Batched lookups only. */
+  unresolvedThreadsUntouched?: number;
 }
 
 /**

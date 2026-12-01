@@ -246,6 +246,8 @@ const api: HarbormasterApi = {
       parentTaskId: string | null,
     ): Promise<Task> =>
       ipcRenderer.invoke("core:setTaskParent", taskId, parentTaskId),
+    setTaskHold: (taskId: string, hold: boolean): Promise<Task> =>
+      ipcRenderer.invoke("core:setTaskHold", taskId, hold),
     listTaskUsage: (query?: TaskUsageQuery): Promise<TaskUsageRow[]> =>
       ipcRenderer.invoke("core:listTaskUsage", query),
     refreshTaskUsage: (taskId: string): Promise<TaskUsage | undefined> =>

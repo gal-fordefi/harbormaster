@@ -539,6 +539,37 @@ const addonsList: OpDefinition = {
   },
 };
 
+const taskHold: OpDefinition = {
+  name: "task_hold",
+  title:
+    "Put a task on hold (PR care sends no nudges and makes no moves) or release it",
+  inputSchema: {
+    type: "object",
+    properties: { task: { type: "string" }, hold: { type: "boolean" } },
+    required: ["task", "hold"],
+    additionalProperties: false,
+  },
+  async handler(args, commands) {
+    const taskId = str(args, "task");
+    if (!taskId) throw new Error("task is required");
+    const value = args.hold;
+    const hold =
+      value === true || value === "true"
+        ? true
+        : value === false || value === "false"
+          ? false
+          : undefined;
+    if (hold === undefined) throw new Error("hold must be true or false");
+    const task = await commands.setTaskHold(taskId, hold);
+    return {
+      text: hold
+        ? `"${task.title}" is on hold: PR care leaves it alone.`
+        : `"${task.title}" is no longer on hold.`,
+      details: { taskId: task.id, hold: task.hold === true },
+    };
+  },
+};
+
 /** The calling task, or a clear error when the caller is not a task session. */
 function callerTask(caller: ToolCaller, op: string): string {
   if (!caller.taskId) {
@@ -937,6 +968,7 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   automationsEnable,
   automationsCheck,
   addonsList,
+  taskHold,
   doctor,
   openUrl,
   turnBoundary,

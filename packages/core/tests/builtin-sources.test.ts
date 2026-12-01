@@ -431,7 +431,50 @@ describe("github source", () => {
       author: null,
       viewerIsAuthor: false,
       targetEnvironment: null,
+      reviewersRequested: true,
+      mergeable: null,
+      failingChecks: null,
+      failingRunIds: null,
+      unresolvedThreadsUntouched: null,
+      blocked: null,
     });
+  });
+
+  it("maps the PR care facts: mergeable, failing checks, untouched threads, blocked", () => {
+    const base = {
+      number: 7,
+      url: "u",
+      state: "OPEN" as const,
+      isDraft: false,
+      reviewDecision: null,
+      reviewRequested: false,
+      reviewSubmitted: false,
+    };
+    expect(
+      pullRequestFacts({
+        ...base,
+        title: "Fix the thing",
+        body: "Blocked on #12 landing first.",
+        mergeable: "conflicting",
+        failingChecks: ["lint", "test"],
+        failingRunIds: ["42"],
+        unresolvedThreadsUntouched: 1,
+      }),
+    ).toMatchObject({
+      mergeable: "conflicting",
+      failingChecks: ["lint", "test"],
+      failingRunIds: ["42"],
+      unresolvedThreadsUntouched: 1,
+      blocked: true,
+    });
+    expect(pullRequestFacts({ ...base, title: "Fix", body: "" })).toMatchObject(
+      { blocked: false },
+    );
+    expect(
+      pullRequestFacts({ ...base, title: "Fix", body: "HOLD: wait" }, [
+        "^hold:",
+      ]),
+    ).toMatchObject({ blocked: true });
   });
 
   it("reports observed tasks, keeps unobserved known ones stale, and drops tasks without a PR", async () => {

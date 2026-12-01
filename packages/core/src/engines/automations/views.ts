@@ -64,6 +64,7 @@ export function toAutomationTaskView(task: Task): AutomationTaskView {
     parentTaskId: task.parentTaskId ?? null,
     createdAt: task.createdAt,
     phaseChangedAt: task.stateChangedAt,
+    hold: task.hold === true,
   };
 }
 
