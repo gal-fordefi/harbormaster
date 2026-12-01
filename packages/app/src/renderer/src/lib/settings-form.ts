@@ -400,8 +400,8 @@ const NOT_AUTO_FORM = new Set(["github", "version-endpoint"]);
 
 /**
  * The sources that get an automatic form in GitHub & sources: every add-on
- * source, and built-ins that have options (none today besides github,
- * which has its own panel; version-endpoint is per-repository, file only).
+ * source, and built-ins that have options (prcare; github has its own
+ * panel; version-endpoint is per-repository, file only).
  */
 export function autoFormSources(
   sources: readonly SettingsSource[] | undefined,
