@@ -431,7 +431,6 @@ describe("github source", () => {
       author: null,
       viewerIsAuthor: false,
       targetEnvironment: null,
-      reviewersRequested: true,
       mergeable: null,
       failingChecks: null,
       failingRunIds: null,
