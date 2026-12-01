@@ -4,17 +4,20 @@
 import type { Source } from "../../contracts/automations.js";
 import { githubSource } from "./github-source.js";
 import { harbormasterSource } from "./harbormaster-source.js";
+import { jiraSource } from "./jira-source.js";
 import { versionEndpointSource } from "./version-endpoint-source.js";
 
-/** Snapshot order within a tick: the board first, then GitHub, then deployments. */
+/** Snapshot order within a tick: the board first, then GitHub, then deployments, then Jira. */
 export const builtinSources: readonly Source[] = Object.freeze([
   harbormasterSource,
   githubSource,
   versionEndpointSource,
+  jiraSource,
 ]);
 
 export const BUILTIN_ADDON_NAME = "harbormaster-builtin";
 
 export * from "./github-source.js";
 export * from "./harbormaster-source.js";
+export * from "./jira-source.js";
 export * from "./version-endpoint-source.js";

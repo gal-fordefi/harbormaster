@@ -86,13 +86,19 @@ describe("planning the migration", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids(byVariant(["github-review"])["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
       "reviewer-pr-closed",
     ]);
     const none = byVariant([]);
-    expect(Object.values(none).flatMap(ids)).toEqual([]);
+    // Only the Jira proposals, which no mover owns.
+    expect(Object.values(none).flatMap(ids)).toEqual([
+      "jira-propose-review",
+      "jira-propose-done",
+    ]);
     expect(none).toEqual(defaultAutomationFiles({ movers: [] }));
   });
 
@@ -139,6 +145,8 @@ describe("planning the migration", () => {
       "pr-approved",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids(files["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -252,6 +260,8 @@ describe("planning the migration", () => {
     // The user had no defaults: the type files get all of theirs back (they were "deleted").
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
   });
 

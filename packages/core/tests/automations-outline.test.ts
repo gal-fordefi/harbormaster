@@ -291,6 +291,14 @@ describe("the shipped default automations", () => {
       "event.data.to == true",
     ),
     "review-requested-inbox": undefined,
+    "jira-propose-review": {
+      kind: "leaf",
+      text: "facts.jira.?proposeReview.orValue(false) == true",
+    },
+    "jira-propose-done": {
+      kind: "leaf",
+      text: "facts.jira.?proposeDone.orValue(false) == true",
+    },
   };
 
   const automations = Object.entries(defaultAutomationFiles()).flatMap(

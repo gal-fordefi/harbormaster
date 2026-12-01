@@ -64,7 +64,7 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   body: "markdown body",
   priority: "`false` files it under Other instead of Priority (default `true`)",
   buttons:
-    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
+    "list of `{ label, action: openTask | createTask | dismiss | snooze | jiraApply, with? }` (`createTask`'s `with` = the createTask fields; `jiraApply`'s = `{ key, status?, comment? }`: the Jira update to make when pressed)",
 };
 
 const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
@@ -307,6 +307,8 @@ Built-in sources and entities:
   \`url\`, \`title\`, \`author\`. No task.
 - \`version-endpoint.deployment.*\`: a task in a deploy stage whose environment is
   hooked to \`version-endpoint\`.
+- \`jira.issue.*\`: the Jira issue whose key the task's PR title, branch or title
+  names (needs config.json \`sources.jira.settings.siteUrl\`).
 - \`harbormaster.task.*\`: the board itself (\`phase\`, \`type\`, \`stage\`, \`outcome\`,
   \`environment\`, \`repository\`, \`branch\`, \`pipeline\`): \`harbormaster.task.phaseChanged\`,
   \`.stageChanged\`, \`.typeChanged\`, \`.outcomeChanged\`, \`.environmentChanged\`. It fires
@@ -339,6 +341,11 @@ ${taskFields}
   - \`facts["version-endpoint"]\`: \`stageId\` (the deploy environment the task waits
     at), \`satisfiedStageId\`, \`next\` (environment to enter next or \`null\`), \`land\`
     (deployed past the last environment). Use brackets: the id has a dash.
+  - \`facts.jira\`: \`key\`, \`summary\`, \`status\`, \`statusCategory\` (\`"todo"\` |
+    \`"in-progress"\` | \`"done"\` | \`"unknown"\`), \`priority\`, \`assignee\`, \`issueType\`,
+    \`parentKey\`, \`parentSummary\`, \`labels\`, \`url\`, and the proposal facts
+    \`reviewStatus\`, \`doneStatus\`, \`commentOnDone\`, \`proposeReview\`, \`proposeDone\`,
+    \`doneTrigger\` (\`"merged"\` | \`"landed"\` | \`null\`).
   - \`facts.harbormaster\`: \`phase\`, \`type\`, \`stage\`, \`outcome\`, \`environment\` (the
     environment id), \`repository\`, \`branch\`, \`pipeline\` (the repository's environment
     ids), \`agent\` (\`"working"\` | \`"idle"\` | \`"your-move"\` | \`"error"\` |

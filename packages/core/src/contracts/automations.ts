@@ -10,6 +10,7 @@
 // This file replaces `contracts/rules.ts`, which now only re-exports it with
 // the pre-rename names as deprecated aliases.
 
+import type { JiraIssue, JiraSite } from "./jira.js";
 import type {
   PullRequestRole,
   TaskKind,
@@ -172,6 +173,12 @@ export interface SourceServices {
     /** Uncommitted changes in the task's git worktree; `undefined` without one; throws when git cannot be read. */
     worktreeDirty(taskId: string): Promise<boolean | undefined>;
   };
+  /** Jira Cloud reads behind the `jira` source; absent in hosts without Jira access (the source then warns once). */
+  jira?: {
+    issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
+    /** Whether a `jiraApply` asked for a fresh poll since the last call (consumes the request). */
+    pollRequested?(): boolean;
+  };
 }
 
 /** What the github source reads per observed PR (a superset of `PullRequestStatus`). */
@@ -195,6 +202,8 @@ export interface SourcePullRequestFacts {
   unresolvedThreads?: number;
   lastAuthorActivityAt?: string;
   lastReviewerActivityAt?: string;
+  /** The PR's title, when the lookup reported it (the `jira` source reads issue keys from it). */
+  title?: string;
 }
 
 /** One PR from a GitHub search (unbound github facts). */
@@ -392,7 +401,7 @@ export interface InboxActionInput {
   priority?: boolean;
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze";
+    action: "openTask" | "createTask" | "dismiss" | "snooze" | "jiraApply";
     with?: Record<string, unknown>;
   }>;
 }
