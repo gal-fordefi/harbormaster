@@ -291,6 +291,12 @@ describe("the shipped default automations", () => {
       "event.data.to == true",
     ),
     "review-requested-inbox": undefined,
+    "slack-reply-resume": all(
+      'task.stage == "waiting-on-reply"',
+      "event.data.to != null",
+      '"latestReplyIsViewer" in facts.slack',
+      "facts.slack.latestReplyIsViewer == false",
+    ),
   };
 
   const automations = Object.entries(defaultAutomationFiles()).flatMap(

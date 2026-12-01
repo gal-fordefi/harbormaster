@@ -119,7 +119,11 @@ describe("buildSlackPermalink", () => {
       threadTs: "1712345678.000001",
     });
     expect(
-      buildSlackPermalink({ workspace: "", channelId: "C0A", messageTs: "1.2" }),
+      buildSlackPermalink({
+        workspace: "",
+        channelId: "C0A",
+        messageTs: "1.2",
+      }),
     ).toBe("");
   });
 });
@@ -130,7 +134,9 @@ describe("cleanSlackText / truncateText / slackTsToIso", () => {
       cleanSlackText(
         "hi <@U1|alice> see <https://x.dev|the doc> and <https://y.dev> <!subteam^S1|@team>\n\n\n\nok",
       ),
-    ).toBe("hi @alice see the doc (https://x.dev) and https://y.dev @team\n\nok");
+    ).toBe(
+      "hi @alice see the doc (https://x.dev) and https://y.dev @team\n\nok",
+    );
     expect(cleanSlackText("<@U0ABC> ping")).toBe("@U0ABC ping");
     expect(truncateText("abcdef", 4)).toBe("abc…");
     expect(truncateText("abc", 4)).toBe("abc");

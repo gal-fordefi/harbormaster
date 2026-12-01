@@ -81,7 +81,12 @@ function context(
 
 const THREAD: SlackThreadReplies = {
   messages: [
-    { ts: ROOT_TS, userId: "U0ME", userName: "me", text: "Can we raise the quota?" },
+    {
+      ts: ROOT_TS,
+      userId: "U0ME",
+      userName: "me",
+      text: "Can we raise the quota?",
+    },
     { ts: "1712345700.000200", userId: "U0ME", userName: "me", text: "bump" },
     {
       ts: "1712345800.000300",
@@ -116,7 +121,9 @@ describe("slack source", () => {
       latestReplyIsViewer: false,
     });
     const text = snapshot.facts.latestReplyText as string;
-    expect(text.startsWith("Done, see the dashboard (https://x.dev)")).toBe(true);
+    expect(text.startsWith("Done, see the dashboard (https://x.dev)")).toBe(
+      true,
+    );
     expect(text).toHaveLength(500);
     expect(cursor()).toEqual({ lastPollAt: "2026-06-01T10:00:00.000Z" });
   });
@@ -141,7 +148,13 @@ describe("slack source", () => {
     const { ctx } = context(
       [
         task(),
-        task({ id: "t2", stageInputs: {}, stage: "in-progress", phase: "in-progress", title: `Follow ${LINK}` }),
+        task({
+          id: "t2",
+          stageInputs: {},
+          stage: "in-progress",
+          phase: "in-progress",
+          title: `Follow ${LINK}`,
+        }),
         task({ id: "t3", phase: "done", stage: "done" }),
         task({ id: "t4", stageInputs: { permalink: "not a link" } }),
         task({ id: "t5", stageInputs: {} }),
@@ -172,7 +185,9 @@ describe("slack source", () => {
       previous,
       cursor: { lastPollAt: "2026-06-01T09:57:00.000Z" },
     });
-    expect((await slackSource.snapshot?.(later.ctx))?.[0]?.stale).toBeUndefined();
+    expect(
+      (await slackSource.snapshot?.(later.ctx))?.[0]?.stale,
+    ).toBeUndefined();
   });
 
   it("without a token (or without the service) warns once, keeps facts, never reads", async () => {
@@ -180,11 +195,16 @@ describe("slack source", () => {
     const first = context([task()], slack);
     expect(await slackSource.snapshot?.(first.ctx)).toEqual([]);
     expect(first.warnings).toEqual([
-      expect.stringMatching(/^Slack is not connected: 1 task waits on a Slack thread\./),
+      expect.stringMatching(
+        /^Slack is not connected: 1 task waits on a Slack thread\./,
+      ),
     ]);
     expect(slack.threadReplies).not.toHaveBeenCalled();
     const second = context([task()], slack, {
-      cursor: { ...(first.cursor() as object), lastPollAt: "2026-01-01T00:00:00Z" },
+      cursor: {
+        ...(first.cursor() as object),
+        lastPollAt: "2026-01-01T00:00:00Z",
+      },
     });
     await slackSource.snapshot?.(second.ctx);
     expect(second.warnings).toEqual([]);
@@ -218,7 +238,10 @@ describe("slack source", () => {
     ]);
     const again = context([task()], slack, {
       previous,
-      cursor: { ...(first.cursor() as object), lastPollAt: "2026-01-01T00:00:00Z" },
+      cursor: {
+        ...(first.cursor() as object),
+        lastPollAt: "2026-01-01T00:00:00Z",
+      },
     });
     await slackSource.snapshot?.(again.ctx);
     expect(again.warnings).toEqual([]);
@@ -241,7 +264,13 @@ describe("slack source", () => {
     const { ctx } = context([task()], fakeSlack(THREAD));
     const snapshots = (await slackSource.snapshot?.(ctx)) ?? [];
     let id = 0;
-    const diff = diffSnapshots("slack", before, snapshots, "t", () => `e${++id}`);
+    const diff = diffSnapshots(
+      "slack",
+      before,
+      snapshots,
+      "t",
+      () => `e${++id}`,
+    );
     expect(diff.events.map((event) => event.type)).toContain(
       "slack.thread.latestReplyAtChanged",
     );

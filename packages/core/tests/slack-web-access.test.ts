@@ -19,23 +19,29 @@ interface Call {
 }
 
 function fakeFetch(
-  respond: (call: Call) => { status?: number; body?: unknown; headers?: Record<string, string> },
+  respond: (call: Call) => {
+    status?: number;
+    body?: unknown;
+    headers?: Record<string, string>;
+  },
 ) {
   const calls: Call[] = [];
-  const fn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const call: Call = {
-      url: String(input),
-      method: init?.method ?? "GET",
-      headers: (init?.headers ?? {}) as Record<string, string>,
-      ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
-    };
-    calls.push(call);
-    const reply = respond(call);
-    return new Response(JSON.stringify(reply.body ?? { ok: true }), {
-      status: reply.status ?? 200,
-      headers: reply.headers ?? {},
-    });
-  });
+  const fn = vi.fn(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const call: Call = {
+        url: String(input),
+        method: init?.method ?? "GET",
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
+      };
+      calls.push(call);
+      const reply = respond(call);
+      return new Response(JSON.stringify(reply.body ?? { ok: true }), {
+        status: reply.status ?? 200,
+        headers: reply.headers ?? {},
+      });
+    },
+  );
   return { fn: fn as unknown as typeof fetch, calls };
 }
 
@@ -86,7 +92,10 @@ describe("SlackWebAccess token", () => {
     );
 
     const disabled = new SlackWebAccess({
-      env: { HARBORMASTER_SLACK_TOKEN: TOKEN, HARBORMASTER_SLACK_DISABLED: "1" },
+      env: {
+        HARBORMASTER_SLACK_TOKEN: TOKEN,
+        HARBORMASTER_SLACK_DISABLED: "1",
+      },
       readKeychain: keychain,
     });
     expect(await disabled.hasToken()).toBe(false);
@@ -96,7 +105,13 @@ describe("SlackWebAccess token", () => {
 describe("SlackWebAccess verbs", () => {
   it("whoAmI calls auth.test with a bearer header once per token", async () => {
     const { slack, calls } = access(() => ({
-      body: { ok: true, user_id: "U0ME", user: "me", team: "Acme", url: "https://acme.slack.com/" },
+      body: {
+        ok: true,
+        user_id: "U0ME",
+        user: "me",
+        team: "Acme",
+        url: "https://acme.slack.com/",
+      },
     }));
     expect(await slack.whoAmI()).toEqual({
       userId: "U0ME",
@@ -122,11 +137,19 @@ describe("SlackWebAccess verbs", () => {
         };
       }
       return url.searchParams.get("cursor")
-        ? { body: { ok: true, messages: [{ ts: "2.0", user: "U2", text: "second" }] } }
+        ? {
+            body: {
+              ok: true,
+              messages: [{ ts: "2.0", user: "U2", text: "second" }],
+            },
+          }
         : {
             body: {
               ok: true,
-              messages: [{ ts: "1.0", user: "U2", text: "root" }, { bad: true }],
+              messages: [
+                { ts: "1.0", user: "U2", text: "root" },
+                { bad: true },
+              ],
               response_metadata: { next_cursor: "c1" },
             },
           };
@@ -151,10 +174,19 @@ describe("SlackWebAccess verbs", () => {
     const { slack, calls } = access((call) =>
       call.url.includes("chat.postMessage")
         ? { body: { ok: true, channel: "C0A", ts: "9.9" } }
-        : { body: { ok: true, permalink: "https://acme.slack.com/archives/C0A/p99" } },
+        : {
+            body: {
+              ok: true,
+              permalink: "https://acme.slack.com/archives/C0A/p99",
+            },
+          },
     );
     expect(
-      await slack.postMessage({ channelId: "C0A", text: "hello", threadTs: "1.0" }),
+      await slack.postMessage({
+        channelId: "C0A",
+        text: "hello",
+        threadTs: "1.0",
+      }),
     ).toEqual({
       channelId: "C0A",
       ts: "9.9",
@@ -169,14 +201,19 @@ describe("SlackWebAccess verbs", () => {
 
   it("an API error rejects with Slack's code; an auth error drops the cached token", async () => {
     let reads = 0;
-    const { slack } = access(() => ({ body: { ok: false, error: "invalid_auth" } }), {
-      env: {},
-      readKeychain: async () => {
-        reads += 1;
-        return TOKEN;
+    const { slack } = access(
+      () => ({ body: { ok: false, error: "invalid_auth" } }),
+      {
+        env: {},
+        readKeychain: async () => {
+          reads += 1;
+          return TOKEN;
+        },
       },
-    });
-    await expect(slack.whoAmI()).rejects.toThrow("Slack auth.test failed: invalid_auth");
+    );
+    await expect(slack.whoAmI()).rejects.toThrow(
+      "Slack auth.test failed: invalid_auth",
+    );
     await expect(slack.whoAmI()).rejects.toThrow("invalid_auth");
     expect(reads).toBe(2);
   });
@@ -204,7 +241,11 @@ describe("SlackWebAccess rate limits", () => {
     const { slack, sleep } = access(() => {
       count += 1;
       return count === 1
-        ? { status: 429, headers: { "retry-after": "2" }, body: { ok: false, error: "ratelimited" } }
+        ? {
+            status: 429,
+            headers: { "retry-after": "2" },
+            body: { ok: false, error: "ratelimited" },
+          }
         : { body: { ok: true, user_id: "U0ME", user: "me" } };
     });
     expect((await slack.whoAmI()).userId).toBe("U0ME");
