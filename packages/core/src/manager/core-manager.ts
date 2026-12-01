@@ -83,6 +83,7 @@ import type {
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
 } from "../contracts/inbox.js";
+import type { JiraAccess, JiraApplyResult } from "../contracts/jira.js";
 import type { CoreLogger, CoreOperation } from "../contracts/logger.js";
 import { noopCoreLogger } from "../contracts/logger.js";
 import type {
@@ -310,6 +311,7 @@ import {
 } from "./automations-runtime.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
+import { JiraRuntime } from "./jira-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
@@ -376,6 +378,8 @@ export interface CoreManagerDependencies {
   };
   /** Persisted inbox; inbox commands throw "inbox is not configured" without it. */
   inbox?: InboxAccess;
+  /** Jira Cloud REST (the `jira` source, `jiraApply`); absent = no Jira in this host. */
+  jira?: JiraAccess;
   /** The first-run wizard's machine probes; onboarding commands throw "onboarding is not configured" without it. */
   onboarding?: OnboardingProbeAccess;
   /** Operation log (`[core:<scope>]` lines); silent without it. */
@@ -527,6 +531,8 @@ export class CoreManager implements CoreCommands {
 
   /** The automations engine's tick/check/list workflow (see manager/automations-runtime.ts). */
   private readonly rules: AutomationsRuntime | undefined;
+  /** The Jira bridge: `jiraApply`, `Task.jira` sync (see manager/jira-runtime.ts). */
+  private readonly jira: JiraRuntime;
   /** Operation log (see contracts/logger.ts). */
   private readonly log: CoreLogger;
   /** `new` session launches waiting for their session file (see session-file-watch.ts). */
@@ -642,6 +648,17 @@ export class CoreManager implements CoreCommands {
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
+    this.jira = new JiraRuntime({
+      ...(deps.jira ? { jira: deps.jira } : {}),
+      config: deps.config,
+      tasks: deps.tasks,
+      ...(deps.rules
+        ? { sourceState: deps.rules.state, audit: deps.rules.audit }
+        : {}),
+      now: () => deps.clock.now(),
+      logger: this.log,
+    });
+    const jiraServices = this.jira.services();
     this.rules = deps.rules
       ? new AutomationsRuntime({
           automations: deps.rules.files,
@@ -697,6 +714,7 @@ export class CoreManager implements CoreCommands {
               agent: (taskId) => this.agentActivity(taskId),
               worktreeDirty: async (taskId) => this.worktreeDirtyFact(taskId),
             },
+            ...(jiraServices ? { jira: jiraServices } : {}),
           },
         })
       : undefined;
@@ -3295,6 +3313,9 @@ export class CoreManager implements CoreCommands {
       }
       if (result.changed) changed = true;
     }
+    if (await this.jira.syncTaskIssues(await this.deps.tasks.listTasks())) {
+      changed = true;
+    }
 
     if (
       await this.retryDoneCleanups(
@@ -5496,6 +5517,7 @@ export class CoreManager implements CoreCommands {
     let taskId: string | undefined;
     let taskIds: string[] | undefined;
     let undo: UndoImportResult | undefined;
+    let jira: JiraApplyResult | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5552,6 +5574,8 @@ export class CoreManager implements CoreCommands {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
       }
       undo = await this.undoImport(button.with.batchId);
+    } else if (button?.action === "jiraApply") {
+      jira = await this.jira.apply(existing, button);
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5564,6 +5588,7 @@ export class CoreManager implements CoreCommands {
       ...(taskId ? { taskId } : {}),
       ...(taskIds ? { taskIds } : {}),
       ...(undo ? { undo } : {}),
+      ...(jira ? { jira } : {}),
     };
   }
 

@@ -14,6 +14,7 @@ import {
   GithubPrAccess,
   HttpVersionAccess,
   ImportHerdrAccess,
+  JiraRestAccess,
   JsonConfigAccess,
   JsonFolderAccess,
   JsonInboxAccess,
@@ -48,6 +49,7 @@ import type {
   ImportProcessAccess,
   ImportSourceReader,
 } from "./contracts/import.js";
+import type { JiraAccess } from "./contracts/jira.js";
 import { type CoreLogger, noopCoreLogger } from "./contracts/logger.js";
 import type { OnboardingProbeAccess } from "./contracts/onboarding.js";
 import type {
@@ -83,6 +85,8 @@ export interface CoreOptions {
   pullRequests?: PullRequestAccess;
   /** Overrides the HTTPS version-endpoint access; tests inject a fake fetch here instead of `HttpVersionAccess()`'s default real `fetch`. */
   versions?: VersionAccess;
+  /** Overrides the Jira Cloud REST access (`JiraRestAccess`); tests inject a fake, `null` turns Jira off. */
+  jira?: JiraAccess | null;
   /** Overrides the Pi harness adapter (presence + messaging capabilities); tests inject a fake presence/capabilities here. Defaults to a `PiHarnessAdapter` on the same state dir and clock. */
   harness?: HarnessAdapter;
   /**
@@ -173,6 +177,8 @@ export function createCore(options: CoreOptions = {}): Core {
     logger,
   );
   const versions = options.versions ?? new HttpVersionAccess();
+  const jira =
+    options.jira === null ? undefined : (options.jira ?? new JiraRestAccess());
 
   const clock = options.clock ?? new SystemClock();
   const ids = options.ids ?? new UuidGenerator();
@@ -236,6 +242,7 @@ export function createCore(options: CoreOptions = {}): Core {
       addons: new LocalAddonAccess(paths.addonsDir),
     },
     inbox: new JsonInboxAccess(paths.inboxFile, paths.inboxLockFile),
+    ...(jira ? { jira } : {}),
     onboarding: options.onboarding ?? new LocalOnboardingProbeAccess(),
     logger,
     environment:

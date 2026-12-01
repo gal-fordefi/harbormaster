@@ -6,6 +6,7 @@
 // stored. Plain types; storage in access/json-inbox-access.ts.
 
 import type { UndoImportResult } from "./import.js";
+import type { JiraApplyResult } from "./jira.js";
 
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
 export interface InboxButton {
@@ -18,7 +19,9 @@ export interface InboxButton {
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
    * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
-   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
+   * `jiraApply`: runs the approved Jira update (`with` = `JiraApplyInput`) and resolves
+   * the item (the result comes back as `jira`); a failed update leaves it open.
    */
   action:
     | "openTask"
@@ -27,7 +30,8 @@ export interface InboxButton {
     | "snooze"
     | "showBoard"
     | "undoImport"
-    | "openAutomations";
+    | "openAutomations"
+    | "jiraApply";
   with?: Record<string, unknown>;
 }
 
@@ -109,6 +113,8 @@ export interface ResolveInboxItemResult {
   taskIds?: string[];
   /** `undoImport`: what the undo removed and kept. */
   undo?: UndoImportResult;
+  /** `jiraApply`: what was written to Jira. */
+  jira?: JiraApplyResult;
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */
