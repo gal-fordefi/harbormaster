@@ -84,6 +84,18 @@ export const DEFAULT_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_GITHUB_SEARCH_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS = false;
 export const DEFAULT_GITHUB_WATCH_MENTIONS = false;
+/** Review-request filters, PR Ops' `review_filter` defaults (docs/pr-ops-port/reviewers.md). */
+export const DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS = true;
+export const DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED = true;
+export const DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY = false;
+export const DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED = true;
+export const DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS = 7;
+/** Reviewer suggestions: comma-separated logins (empty = none). */
+export const DEFAULT_GITHUB_REVIEWER_EXCLUDE = "";
+export const DEFAULT_GITHUB_REVIEWER_BOTS = "";
+export const DEFAULT_GITHUB_REVIEWER_FALLBACK = "";
+/** `launch.multiLensReview` default: reviewer launches get the multi-lens review instructions. */
+export const DEFAULT_LAUNCH_MULTI_LENS_REVIEW = true;
 
 /** Every UI-exposed setting that maps to a config key ("Settings in v1"). */
 export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
@@ -202,6 +214,14 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     help: "Browser opens from agent sessions (dev servers, previews) open in the task's workspace.",
     section: "code-review",
   },
+  {
+    key: "launch.multiLensReview",
+    type: "boolean",
+    default: DEFAULT_LAUNCH_MULTI_LENS_REVIEW,
+    title: "Multi-lens review instructions",
+    help: "Reviewer tasks an agent launches review security, functionality against the PR's stated requirements, and coding standards, and verify the author's claims.",
+    section: "code-review",
+  },
   // --- GitHub & sources ------------------------------------------------
   {
     key: "sources.github.enabled",
@@ -236,6 +256,75 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     unit: "ms",
     title: "Check interval",
     help: "How often to look for review requests and mentions.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewRequestsSkipDrafts",
+    type: "boolean",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS,
+    title: "Ignore review requests on drafts",
+    help: "Draft pull requests show up once they are marked ready.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewRequestsSkipReviewed",
+    type: "boolean",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED,
+    title: "Ignore pull requests I already reviewed",
+    help: "Skip a request when you already reviewed the pull request's latest commit.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewRequestsSkipTeamOnly",
+    type: "boolean",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
+    title: "Only direct review requests",
+    help: "Ignore requests that reach you only through a team or CODEOWNERS.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewRequestsSkipTeamWhenReviewed",
+    type: "boolean",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
+    title: "Skip team requests someone else reviewed",
+    help: "Ignore a team or CODEOWNERS request once another person approved the pull request or reviewed its latest commit.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewRequestsMaxAgeDays",
+    type: "integer",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS,
+    min: 0,
+    max: 365,
+    title: "Ignore inactive review requests after (days)",
+    help: "Skip pull requests with no activity for longer than this. 0 keeps them all.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewerExclude",
+    type: "string",
+    default: DEFAULT_GITHUB_REVIEWER_EXCLUDE,
+    allowEmpty: true,
+    title: "Never suggest as reviewers",
+    help: "GitHub logins, comma-separated, left out of reviewer suggestions.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewerBots",
+    type: "string",
+    default: DEFAULT_GITHUB_REVIEWER_BOTS,
+    allowEmpty: true,
+    title: "Bot accounts",
+    help: "Extra GitHub logins, comma-separated, treated as bots (never suggested, never count as a reviewer).",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.reviewerFallback",
+    type: "string",
+    default: DEFAULT_GITHUB_REVIEWER_FALLBACK,
+    allowEmpty: true,
+    title: "Fallback reviewers",
+    help: "GitHub logins, comma-separated, suggested only when the history names nobody.",
     section: "github",
   },
   // --- Inbox & messaging -----------------------------------------------

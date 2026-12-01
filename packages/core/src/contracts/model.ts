@@ -557,6 +557,8 @@ export interface GlobalConfig {
     defaultType?: string;
     /** Launched (background) tasks skip permission prompts (decision R7); absent = `DEFAULT_LAUNCH_BYPASS_PERMISSIONS`. */
     bypassPermissions?: boolean;
+    /** Reviewer launches get the multi-lens review instructions (docs/pr-ops-port/reviewers.md); absent = `DEFAULT_LAUNCH_MULTI_LENS_REVIEW`. */
+    multiLensReview?: boolean;
   };
   /** Agents beyond the built-in Pi and Claude Code. */
   agents?: { custom?: CustomAgentConfig[] };
