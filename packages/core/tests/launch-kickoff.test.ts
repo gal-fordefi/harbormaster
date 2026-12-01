@@ -144,7 +144,9 @@ describe("buildLaunchKickoffPrompt: commitPolicy human-signs", () => {
     expect(text).toContain(
       "3. Stage your changes with `git add` and stop there: never run `git commit` or `git push`, and never open a pull request.",
     );
-    expect(text).toMatch(/4\. When your staged changes are ready.*`propose_commit` tool/);
+    expect(text).toMatch(
+      /4\. When your staged changes are ready.*`propose_commit` tool/,
+    );
     expect(text).not.toMatch(/Commit with a clear message|gh pr create/);
     expect(text).toMatch(
       /6\. As your FINAL action call the Harbormaster `report_status` tool/,
@@ -180,7 +182,10 @@ describe("buildLaunchKickoffPrompt: commitPolicy human-signs", () => {
 
   it("reviewers, chats and repository-less tasks are unaffected", () => {
     for (const input of [
-      { hasRepository: true, pullRequest: { number: 7, role: "reviewer" as const } },
+      {
+        hasRepository: true,
+        pullRequest: { number: 7, role: "reviewer" as const },
+      },
       { hasRepository: false, inPlace: true },
       { hasRepository: false },
     ]) {

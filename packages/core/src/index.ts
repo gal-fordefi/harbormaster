@@ -6,6 +6,7 @@
 // this boundary — it must stay daemon-ready (see /docs/design-decisions.md "Layering").
 
 import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   AgentProcessAccess,
   ClaudeSessionsReader,
@@ -24,8 +25,10 @@ import {
   JsonWorkspaceBindingAccess,
   LocalAddonAccess,
   LocalAutomationsFileAccess,
+  LocalCommitMessageFileAccess,
   LocalEnvironmentProbeAccess,
   LocalGitRepositoryAccess,
+  LocalGitStagingAccess,
   LocalGitWorktreeAccess,
   LocalLaunchFilesAccess,
   LocalOnboardingProbeAccess,
@@ -236,6 +239,12 @@ export function createCore(options: CoreOptions = {}): Core {
       addons: new LocalAddonAccess(paths.addonsDir),
     },
     inbox: new JsonInboxAccess(paths.inboxFile, paths.inboxLockFile),
+    signGate: {
+      staging: new LocalGitStagingAccess(),
+      messages: new LocalCommitMessageFileAccess(
+        join(paths.root, "commit-proposals"),
+      ),
+    },
     onboarding: options.onboarding ?? new LocalOnboardingProbeAccess(),
     logger,
     environment:

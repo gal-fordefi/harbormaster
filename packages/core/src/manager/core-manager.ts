@@ -155,6 +155,12 @@ import type {
   SettingsSnapshot,
 } from "../contracts/settings.js";
 import type {
+  CommitMessageFileAccess,
+  GitStagingAccess,
+  ProposeCommitInput,
+  ProposeCommitResult,
+} from "../contracts/sign-gate.js";
+import type {
   BoardView,
   ChangeTaskTypeOptions,
   ChangeTaskTypeRefusal,
@@ -241,6 +247,7 @@ import {
   reviewSupportFor,
 } from "../engines/review-support.js";
 import { shouldWatchSessionFile } from "../engines/session-file-check.js";
+import { resolveCommitPolicy } from "../engines/sign-gate.js";
 import { builtinSources } from "../engines/sources/index.js";
 import {
   describeStageOption,
@@ -315,6 +322,7 @@ import {
   SettingsRuntime,
   type SettingsSourceListing,
 } from "./settings-runtime.js";
+import { SignGateRuntime } from "./sign-gate-runtime.js";
 import { UsageRuntime } from "./usage-runtime.js";
 
 export interface CoreManagerDependencies {
@@ -376,6 +384,8 @@ export interface CoreManagerDependencies {
   };
   /** Persisted inbox; inbox commands throw "inbox is not configured" without it. */
   inbox?: InboxAccess;
+  /** The Sign & Push gate's git reads and message files (docs/pr-ops-port/sign-gate.md); `proposeCommit` throws without them. */
+  signGate?: { staging: GitStagingAccess; messages: CommitMessageFileAccess };
   /** The first-run wizard's machine probes; onboarding commands throw "onboarding is not configured" without it. */
   onboarding?: OnboardingProbeAccess;
   /** Operation log (`[core:<scope>]` lines); silent without it. */
@@ -537,6 +547,8 @@ export class CoreManager implements CoreCommands {
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
   private readonly importer: ImportRuntime;
+  /** The Human Sign & Push gate (see sign-gate-runtime.ts). */
+  private readonly signGate: SignGateRuntime | undefined;
   /** Tasks the running refresh observes (for its completion line). */
   private refreshTaskCount = 0;
   /** Last logged safe-Done cleanup refusal per task (log dedupe). */
@@ -581,6 +593,24 @@ export class CoreManager implements CoreCommands {
       sources: () => this.settingsSources(),
       ...(deps.onboarding ? { folders: deps.onboarding } : {}),
     });
+    this.signGate =
+      deps.signGate && deps.inbox
+        ? new SignGateRuntime({
+            tasks: deps.tasks,
+            bindings: deps.bindings,
+            config: deps.config,
+            staging: deps.signGate.staging,
+            messages: deps.signGate.messages,
+            inbox: {
+              list: () => this.requireInbox().list(),
+              add: (fields) => this.addInboxItem(fields),
+              resolve: (itemId, resolvedBy) =>
+                this.markInboxItemResolved(itemId, resolvedBy),
+            },
+            logger: this.log,
+            enterReview: (task) => this.enterReviewStage(task),
+          })
+        : undefined;
     this.importer = new ImportRuntime({
       readers: deps.importReaders ?? [],
       ...(deps.importProcesses ? { processes: deps.importProcesses } : {}),
@@ -2972,6 +3002,10 @@ export class CoreManager implements CoreCommands {
       : 1;
     const kickoff = buildLaunchKickoffPrompt({
       hasRepository,
+      commitPolicy: resolveCommitPolicy({
+        repository: repo ? config.repositories?.[repo.id] : undefined,
+        config,
+      }),
       ...(atMaxDepth(launchedDepth, maxNestingDepth)
         ? { atMaxNestingDepth: maxNestingDepth }
         : {}),
@@ -3271,6 +3305,8 @@ export class CoreManager implements CoreCommands {
     // Worktree dirtiness, once per tick for every reader (the rules'
     // `worktree.dirty` fact, the app's "Ready to review" hint), rules on or
     // off; bounded so a slow repository cannot stretch the tick.
+    // Signed & pushed proposals enter review before automations read the board.
+    await this.signGate?.sweep();
     const liveTasks = await this.deps.tasks.listTasks();
     await this.refreshWorktreeStatus(liveTasks, bindingFor);
 
@@ -5547,6 +5583,14 @@ export class CoreManager implements CoreCommands {
     } else if (button?.action === "openAutomations") {
       // Only navigation: the item stays until the user dismisses it.
       return { item: existing };
+    } else if (button?.action === "signAndPush") {
+      // Never commits: the frontend runs the plan in the user's pane, and
+      // the refresh sweep resolves the item once the push shows up.
+      if (!this.signGate) throw new Error("sign & push is not configured");
+      return {
+        item: existing,
+        signAndPush: await this.signGate.plan(existing, button),
+      };
     } else if (button?.action === "undoImport") {
       if (typeof button.with?.batchId !== "string") {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
@@ -5584,6 +5628,47 @@ export class CoreManager implements CoreCommands {
       const task = tasks.get(entry.taskId);
       return !!task && task.phase !== "done";
     });
+  }
+
+  /** Mark an open inbox item resolved without a button press (sign gate). */
+  private async markInboxItemResolved(
+    itemId: string,
+    resolvedBy?: string,
+  ): Promise<void> {
+    const now = this.deps.clock.now().toISOString();
+    await this.requireInbox().update(itemId, (current) =>
+      current.resolvedAt
+        ? current
+        : {
+            ...current,
+            resolvedAt: now,
+            ...(resolvedBy ? { resolvedBy } : {}),
+          },
+    );
+    this.deps.events.emit("inbox-changed", {});
+  }
+
+  /**
+   * After a signed push: the task's type's review stage with its on-entry
+   * action (push + open or reuse the draft PR), as an automation's move.
+   */
+  private async enterReviewStage(task: Task): Promise<void> {
+    const stage = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    )?.stages.find((candidate) => candidate.behavior === "review");
+    if (!stage) return;
+    await this.moveTaskCore(task.id, stage.id, { enter: true }, false);
+  }
+
+  proposeCommit(
+    taskId: string,
+    input: ProposeCommitInput,
+  ): Promise<ProposeCommitResult> {
+    if (!this.signGate) {
+      return Promise.reject(new Error("sign & push is not configured"));
+    }
+    return this.signGate.propose(taskId, input);
   }
 
   /** Append an inbox item (rules' `inbox` action). */

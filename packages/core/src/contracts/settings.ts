@@ -6,7 +6,6 @@
 // Electron or filesystem types.
 
 import type { JsonSchema } from "./automations.js";
-import { COMMIT_POLICIES, DEFAULT_COMMIT_POLICY } from "./sign-gate.js";
 import {
   DEFAULT_HARNESS_ID,
   DEFAULT_LAUNCH_BYPASS_PERMISSIONS,
@@ -17,6 +16,7 @@ import {
   DEFAULT_PARENT_REPLY_TIMEOUT_MINUTES,
   MESSAGE_DIRECT_ROUTES,
 } from "./model.js";
+import { COMMIT_POLICIES, DEFAULT_COMMIT_POLICY } from "./sign-gate.js";
 
 /** Settings page sections, most used first (decision S7). */
 export type SettingSectionId =
@@ -184,7 +184,7 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
       "human-signs": "I sign and push",
     },
     title: "Who commits task work",
-    help: "With \"I sign and push\", agents only stage their changes and propose a commit message; you review it in the inbox and sign & push from a terminal in the task (for signing keys that ask for Touch ID or a YubiKey).",
+    help: 'With "I sign and push", agents only stage their changes and propose a commit message; you review it in the inbox and sign & push from a terminal in the task (for signing keys that ask for Touch ID or a YubiKey).',
     section: "agents",
   },
   {
