@@ -6,7 +6,8 @@
 // from the pre-rename defaults (engines/automations/legacy-defaults.ts; the
 // parity test in tests/automations-parity.test.ts replays recorded PR states
 // through the retired movers and through these files), plus the new "PR
-// approved" automation.
+// approved" automation and the target environment ones
+// (docs/pr-ops-port/target-env.md).
 //
 // Conditions read `facts`, not `event.data`, and listen to the board's own
 // `harbormaster.task.*` events too, so an automation re-evaluates when a task
@@ -33,6 +34,11 @@ export interface DefaultAutomationBlock {
   id: string;
   scope: DefaultScope;
   mover: DefaultMover;
+  /**
+   * A new automation that only makes sense next to this pre-rename default:
+   * the one-time migration leaves it out when the user had deleted that one.
+   */
+  follows?: string;
   /** Comment + list entry, indented two spaces, ending in a newline. */
   yaml: string;
 }
@@ -65,6 +71,28 @@ ${COMMON_HEADER}`;
 
 const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
   {
+    id: "pr-merged-no-deploy",
+    scope: "development",
+    mover: "deployment-pipeline",
+    follows: "pr-merged-enter-deploy",
+    yaml: `  # A merged PR whose target environment is none (\`target-env: none\` in
+  # the PR body or a label, or set on the task) has nothing to deploy: land
+  # the task. Never force-deletes, like "Fully deployed".
+  - id: pr-merged-no-deploy
+    label: Merged, no deploy
+    on: [github.pr.*, harbormaster.task.*]
+    if: >-
+      task.targetEnvironment == "none" &&
+      task.pr != null && task.pr.role == "author" &&
+      "state" in facts.github && facts.github.state == "merged" &&
+      (task.phase == "in-progress" || task.stage == "in-review" ||
+       task.stage == "approved" || task.stage == "deploying")
+    do:
+      - action: move
+        with: { to: done }
+`,
+  },
+  {
     id: "pr-merged-enter-deploy",
     scope: "development",
     mover: "deployment-pipeline",
@@ -77,6 +105,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     if: >-
       task.pr != null && task.pr.role == "author" &&
       "state" in facts.github && facts.github.state == "merged" &&
+      task.targetEnvironment != "none" &&
       (task.phase == "in-progress" || task.stage == "in-review" || task.stage == "approved")
     do:
       - action: move
@@ -163,6 +192,26 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
 `,
   },
   {
+    id: "deploy-land-target",
+    scope: "development",
+    mover: "deployment-pipeline",
+    follows: "deploy-land",
+    yaml: `  # The version endpoint shows the merge commit deployed to the task's
+  # target environment: land the task there instead of advancing further.
+  # Never force-deletes, like "Fully deployed".
+  - id: deploy-land-target
+    label: Target deployed
+    on: [version-endpoint.deployment.*]
+    if: >-
+      task.stage == "deploying" && task.environment != null &&
+      facts["version-endpoint"].?stageId.orValue("") == task.environment.id &&
+      facts["version-endpoint"].?targetReached.orValue(false) == true
+    do:
+      - action: move
+        with: { to: done }
+`,
+  },
+  {
     id: "deploy-advance-stage",
     scope: "development",
     mover: "deployment-pipeline",
@@ -175,7 +224,8 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     if: >-
       task.stage == "deploying" && task.environment != null &&
       facts["version-endpoint"].?stageId.orValue("") == task.environment.id &&
-      facts["version-endpoint"].?next.orValue(null) != null
+      facts["version-endpoint"].?next.orValue(null) != null &&
+      facts["version-endpoint"].?targetReached.orValue(false) != true
     do:
       - action: move
         with:
@@ -254,7 +304,11 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
   },
 ];
 
-/** Every shipped automation block (the "PR approved" one is new; the rest are 1:1 from the old defaults). */
+/**
+ * Every shipped automation block ("PR approved" and the target environment
+ * ones, "Merged, no deploy" and "Target deployed", are new; the rest are
+ * 1:1 from the old defaults).
+ */
 export function defaultAutomationBlocks(): readonly DefaultAutomationBlock[] {
   return AUTOMATION_BLOCKS;
 }

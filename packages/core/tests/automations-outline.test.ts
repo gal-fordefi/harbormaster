@@ -213,11 +213,25 @@ describe("automationConditionView", () => {
 
 describe("the shipped default automations", () => {
   const expected: Record<string, CelOutline | undefined> = {
+    "pr-merged-no-deploy": all(
+      'task.targetEnvironment == "none"',
+      "task.pr != null",
+      'task.pr.role == "author"',
+      '"state" in facts.github',
+      'facts.github.state == "merged"',
+      any(
+        'task.phase == "in-progress"',
+        'task.stage == "in-review"',
+        'task.stage == "approved"',
+        'task.stage == "deploying"',
+      ),
+    ),
     "pr-merged-enter-deploy": all(
       "task.pr != null",
       'task.pr.role == "author"',
       '"state" in facts.github',
       'facts.github.state == "merged"',
+      'task.targetEnvironment != "none"',
       any(
         'task.phase == "in-progress"',
         'task.stage == "in-review"',
@@ -268,11 +282,18 @@ describe("the shipped default automations", () => {
       "repo != null",
       "size(repo.deployment.environments) > 0",
     ),
+    "deploy-land-target": all(
+      'task.stage == "deploying"',
+      "task.environment != null",
+      'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
+      'facts["version-endpoint"].?targetReached.orValue(false) == true',
+    ),
     "deploy-advance-stage": all(
       'task.stage == "deploying"',
       "task.environment != null",
       'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
       'facts["version-endpoint"].?next.orValue(null) != null',
+      'facts["version-endpoint"].?targetReached.orValue(false) != true',
     ),
     "deploy-land": all(
       'task.stage == "deploying"',
