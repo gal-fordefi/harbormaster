@@ -276,6 +276,13 @@ describe("the shipped default automations", () => {
       'facts.github.state != "draft"',
       'facts.github.reviewDecision == "approved"',
     ),
+    "suggest-reviewers": all(
+      "task.pr != null",
+      'task.pr.role == "author"',
+      '"state" in facts.github',
+      'facts.github.state == "open"',
+      "facts.github.?reviewersRequested.orValue(true) == false",
+    ),
     "deploy-adopt-first-stage": all(
       'task.stage == "deploying"',
       any("task.environment == null", 'task.environment.id == "__production"'),

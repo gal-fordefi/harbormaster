@@ -135,6 +135,7 @@ import type {
   ProbeOutcome,
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
+import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   Clock,
   ConfigAccess,
@@ -151,10 +152,11 @@ import type {
   TaskStateAccess,
   WorkspaceBindingAccess,
 } from "../contracts/services.js";
-import type {
-  SettingsHarnessOption,
-  SettingsPatch,
-  SettingsSnapshot,
+import {
+  DEFAULT_LAUNCH_MULTI_LENS_REVIEW,
+  type SettingsHarnessOption,
+  type SettingsPatch,
+  type SettingsSnapshot,
 } from "../contracts/settings.js";
 import type {
   CommitMessageFileAccess,
@@ -328,6 +330,7 @@ import {
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { JiraRuntime } from "./jira-runtime.js";
+import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
@@ -354,6 +357,8 @@ export interface CoreManagerDependencies {
   /** Prompt files and plugin dirs launches leave for the agent; removed on Done and delete (`createCore` supplies it). */
   launchFiles?: LaunchFilesAccess;
   pullRequests: PullRequestAccess;
+  /** GitHub reads behind reviewer suggestions and the `requestReviewers` button (docs/pr-ops-port/reviewers.md); absent = no suggestions. */
+  reviewers?: ReviewerAccess;
   versions: VersionAccess;
   /**
    * Task-messaging storage (log, doorbell, attachment copies). Optional so
@@ -558,6 +563,8 @@ export class CoreManager implements CoreCommands {
   private readonly rules: AutomationsRuntime | undefined;
   /** The Jira bridge: `jiraApply`, `Task.jira` sync (see manager/jira-runtime.ts). */
   private readonly jira: JiraRuntime;
+  /** Reviewer suggestions and requests (see manager/reviewers-runtime.ts). */
+  private readonly reviewerSuggestions: ReviewersRuntime;
   /** Operation log (see contracts/logger.ts). */
   private readonly log: CoreLogger;
   /** `new` session launches waiting for their session file (see session-file-watch.ts). */
@@ -724,6 +731,12 @@ export class CoreManager implements CoreCommands {
       logger: this.log,
     });
     const jiraServices = this.jira.services();
+    this.reviewerSuggestions = new ReviewersRuntime({
+      ...(deps.reviewers ? { access: deps.reviewers } : {}),
+      config: () => deps.config.load(),
+      listInbox: () => this.requireInbox().list(),
+      addInboxItem: (fields) => this.addInboxItem(fields),
+    });
     this.rules = deps.rules
       ? new AutomationsRuntime({
           automations: deps.rules.files,
@@ -770,6 +783,13 @@ export class CoreManager implements CoreCommands {
                 ? {
                     searchPullRequests: (query: string) =>
                       deps.pullRequests.searchPullRequests?.(query) ??
+                      Promise.resolve([]),
+                  }
+                : {}),
+              ...(deps.reviewers
+                ? {
+                    searchReviewRequests: () =>
+                      deps.reviewers?.searchReviewRequests() ??
                       Promise.resolve([]),
                   }
                 : {}),
@@ -3077,6 +3097,9 @@ export class CoreManager implements CoreCommands {
         ? { parent: { title: parentTask.title, id: parentTask.id } }
         : {}),
       ...(dependencyBranch ? { dependencyBranch } : {}),
+      ...((config.launch?.multiLensReview ?? DEFAULT_LAUNCH_MULTI_LENS_REVIEW)
+        ? { multiLensReview: true }
+        : {}),
     });
     const prompt = await this.adoptAttachments(
       id,
@@ -3720,6 +3743,8 @@ export class CoreManager implements CoreCommands {
         });
         return { outcome: "applied", detail: result.message.id };
       },
+      suggestReviewers: (task, input, provenance) =>
+        this.reviewerSuggestions.suggest(task, input, provenance),
     };
   }
 
@@ -5614,6 +5639,7 @@ export class CoreManager implements CoreCommands {
     let undo: UndoImportResult | undefined;
     let slackPost: SlackPostResult | undefined;
     let jira: JiraApplyResult | undefined;
+    let requestedReviewers: string[] | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5688,6 +5714,8 @@ export class CoreManager implements CoreCommands {
       }
     } else if (button?.action === "jiraApply") {
       jira = await this.jira.apply(existing, button);
+    } else if (button?.action === "requestReviewers") {
+      requestedReviewers = await this.reviewerSuggestions.request(button.with);
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5702,6 +5730,7 @@ export class CoreManager implements CoreCommands {
       ...(undo ? { undo } : {}),
       ...(slackPost ? { slackPost } : {}),
       ...(jira ? { jira } : {}),
+      ...(requestedReviewers ? { requestedReviewers } : {}),
     };
   }
 

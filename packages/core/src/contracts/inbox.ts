@@ -29,7 +29,9 @@ export interface InboxButton {
    * item (the post comes back as `slackPost`); a failed post rejects and leaves the item
    * open with the error in its body;
    * `jiraApply`: runs the approved Jira update (`with` = `JiraApplyInput`) and resolves
-   * the item (the result comes back as `jira`); a failed update leaves it open.
+   * the item (the result comes back as `jira`); a failed update leaves it open;
+   * `requestReviewers`: requests reviews on GitHub (`with` = `RequestReviewersButtonInput`)
+   * and resolves the item (the logins come back as `requestedReviewers`).
    */
   action:
     | "openTask"
@@ -41,7 +43,8 @@ export interface InboxButton {
     | "openAutomations"
     | "signAndPush"
     | "slackSend"
-    | "jiraApply";
+    | "jiraApply"
+    | "requestReviewers";
   with?: Record<string, unknown>;
 }
 
@@ -131,6 +134,8 @@ export interface ResolveInboxItemResult {
   slackPost?: SlackPostResult;
   /** `jiraApply`: what was written to Jira. */
   jira?: JiraApplyResult;
+  /** `requestReviewers`: the logins and team slugs that were asked. */
+  requestedReviewers?: string[];
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

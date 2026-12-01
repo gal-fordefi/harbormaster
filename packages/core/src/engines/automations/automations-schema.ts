@@ -165,7 +165,15 @@ export const AUTOMATIONS_SCHEMA = {
       properties: {
         action: {
           anyOf: [
-            { enum: ["move", "inbox", "createTask", "message"] },
+            {
+              enum: [
+                "move",
+                "inbox",
+                "createTask",
+                "message",
+                "suggestReviewers",
+              ],
+            },
             { $ref: "#/definitions/jsRef" },
           ],
         },
@@ -202,6 +210,15 @@ export const AUTOMATIONS_SCHEMA = {
           then: {
             required: ["with"],
             properties: { with: { $ref: "#/definitions/messageInput" } },
+          },
+        },
+        {
+          if: { properties: { action: { const: "suggestReviewers" } } },
+          // biome-ignore lint/suspicious/noThenProperty: JSON Schema's if/then keyword.
+          then: {
+            properties: {
+              with: { $ref: "#/definitions/suggestReviewersInput" },
+            },
           },
         },
       ],
@@ -263,6 +280,7 @@ export const AUTOMATIONS_SCHEMA = {
                   "dismiss",
                   "snooze",
                   "jiraApply",
+                  "requestReviewers",
                 ],
               },
               with: { type: "object" },
@@ -297,6 +315,16 @@ export const AUTOMATIONS_SCHEMA = {
         text: { type: "string", minLength: 1 },
         mode: { anyOf: [{ enum: ["steer", "followUp"] }, TEMPLATE] },
         to: { type: "string" },
+      },
+    },
+    suggestReviewersInput: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        limit: {
+          description: "Candidates offered (default 3, at most 5).",
+          anyOf: [{ type: "integer", minimum: 1, maximum: 5 }, TEMPLATE],
+        },
       },
     },
   },

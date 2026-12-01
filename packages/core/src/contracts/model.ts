@@ -574,6 +574,8 @@ export interface GlobalConfig {
     bypassPermissions?: boolean;
     /** Who commits repository task work (docs/pr-ops-port/sign-gate.md); absent = `DEFAULT_COMMIT_POLICY` (`agent`). */
     commitPolicy?: CommitPolicy;
+    /** Reviewer launches get the multi-lens review instructions (docs/pr-ops-port/reviewers.md); absent = `DEFAULT_LAUNCH_MULTI_LENS_REVIEW`. */
+    multiLensReview?: boolean;
   };
   /** Agents beyond the built-in Pi and Claude Code. */
   agents?: { custom?: CustomAgentConfig[] };

@@ -417,6 +417,7 @@ describe("github source", () => {
       humanFeedbackOnHead: null,
       reviewRequested: true,
       reviewSubmitted: false,
+      reviewersRequested: true,
       headSha: "h",
       merged: false,
       mergedAt: null,
@@ -520,6 +521,109 @@ describe("github source", () => {
     expect(search).toHaveBeenCalledTimes(1);
     await githubSource.snapshot?.(make("2026-01-01T00:06:00Z", first));
     expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it("enriched review requests: how you were asked as facts, filtered by the reviewRequests* settings", async () => {
+    const hit = (number: number, overrides: Record<string, unknown> = {}) => ({
+      repository: "github.com/acme/api",
+      number,
+      url: `https://github.com/acme/api/pull/${number}`,
+      title: `PR ${number}`,
+      author: "bob",
+      updatedAt: "2026-01-09T00:00:00Z",
+      createdAt: "2026-01-08T00:00:00Z",
+      isDraft: false,
+      requestedDirectly: true,
+      requestedAsCodeOwner: false,
+      teamSlugs: [],
+      viewerHasReviewed: false,
+      viewerReviewedHead: false,
+      approvedByOthers: false,
+      othersReviewedHead: false,
+      ...overrides,
+    });
+    const searchReviewRequests = vi.fn(async () => [
+      hit(1),
+      hit(2, { isDraft: true }),
+      hit(3, { viewerHasReviewed: true, viewerReviewedHead: true }),
+      hit(4, { updatedAt: "2025-12-01T00:00:00Z" }),
+      hit(5, { requestedDirectly: false, teamSlugs: ["web"] }),
+      hit(6, {
+        requestedDirectly: false,
+        teamSlugs: ["web"],
+        approvedByOthers: true,
+      }),
+    ]);
+    const searchPullRequests = vi.fn(async () => []);
+    const numbers = async (settings: Record<string, unknown>) => {
+      const ctx = sourceContext([], {
+        settings: { watchReviewRequests: true, ...settings },
+        now: () => new Date("2026-01-10T00:00:00Z"),
+      });
+      ctx.services.github.searchPullRequests = searchPullRequests;
+      ctx.services.github.searchReviewRequests = searchReviewRequests;
+      return ((await githubSource.snapshot?.(ctx)) ?? []).map(
+        (snapshot) => snapshot.facts.number,
+      );
+    };
+
+    expect(await numbers({})).toEqual([1, 5]);
+    expect(await numbers({ reviewRequestsSkipTeamOnly: true })).toEqual([1]);
+    expect(
+      await numbers({
+        reviewRequestsSkipDrafts: false,
+        reviewRequestsSkipReviewed: false,
+        reviewRequestsSkipTeamWhenReviewed: false,
+        reviewRequestsMaxAgeDays: 0,
+      }),
+    ).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(searchPullRequests).not.toHaveBeenCalled();
+
+    const ctx = sourceContext([], {
+      settings: { watchReviewRequests: true },
+      now: () => new Date("2026-01-10T00:00:00Z"),
+    });
+    ctx.services.github.searchPullRequests = searchPullRequests;
+    ctx.services.github.searchReviewRequests = async () => [
+      hit(5, { requestedDirectly: false, teamSlugs: ["web"] }),
+    ];
+    expect((await githubSource.snapshot?.(ctx))?.[0]?.facts).toEqual({
+      repository: "github.com/acme/api",
+      number: 5,
+      url: "https://github.com/acme/api/pull/5",
+      title: "PR 5",
+      author: "bob",
+      isDraft: false,
+      createdAt: "2026-01-08T00:00:00Z",
+      requestedDirectly: false,
+      requestedAsCodeOwner: false,
+      teamSlugs: ["web"],
+      viewerHasReviewed: false,
+      viewerReviewedHead: false,
+    });
+  });
+
+  it("reviewersRequested: true once anyone is requested or a human reviewed (bot reviews don't count)", () => {
+    const facts = (overrides: Record<string, unknown>) =>
+      pullRequestFacts({
+        number: 1,
+        url: "u",
+        state: "OPEN",
+        isDraft: false,
+        reviewRequested: false,
+        reviewSubmitted: false,
+        ...overrides,
+      } as never).reviewersRequested;
+    expect(facts({})).toBe(false);
+    expect(facts({ reviewRequested: true })).toBe(true);
+    expect(facts({ reviewSubmitted: true, humanReviewSubmitted: false })).toBe(
+      false,
+    );
+    expect(facts({ reviewSubmitted: true, humanReviewSubmitted: true })).toBe(
+      true,
+    );
+    // An older status without the human split falls back to any review.
+    expect(facts({ reviewSubmitted: true })).toBe(true);
   });
 });
 

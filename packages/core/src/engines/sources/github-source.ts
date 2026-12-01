@@ -5,7 +5,9 @@
 // its own. Opt-in unbound facts (settings `watchReviewRequests`,
 // `watchMentions`): open PRs requesting the viewer's review / mentioning
 // the viewer (entities `reviewRequest` / `mention`), searched at most every
-// `searchIntervalMs`. Auth is `gh`'s.
+// `searchIntervalMs`. Review requests come with how you were asked and are
+// filtered by the `reviewRequests*` settings (engines/review-request-filter.ts,
+// docs/pr-ops-port/reviewers.md). Auth is `gh`'s.
 
 import type {
   SearchedPullRequest,
@@ -14,12 +16,25 @@ import type {
   SourceContext,
   SourcePullRequestFacts,
 } from "../../contracts/automations.js";
+import type { ReviewRequestHit } from "../../contracts/reviewers.js";
 import {
+  DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS,
+  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS,
+  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED,
+  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
+  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
+  DEFAULT_GITHUB_REVIEWER_BOTS,
+  DEFAULT_GITHUB_REVIEWER_EXCLUDE,
+  DEFAULT_GITHUB_REVIEWER_FALLBACK,
   DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
   DEFAULT_GITHUB_WATCH_MENTIONS,
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
 } from "../../contracts/settings.js";
 import { taskSubject } from "../automations/snapshot-diff.js";
+import {
+  reviewRequestFilterSettings,
+  reviewRequestSkipReason,
+} from "../review-request-filter.js";
 import { pullRequestTargetEnvironment } from "../target-environment.js";
 
 export const GITHUB_SOURCE_ID = "github";
@@ -27,6 +42,59 @@ export const GITHUB_SOURCE_ID = "github";
 const UNBOUND_ENTITIES = {
   reviewRequest: "is:pr is:open review-requested:@me",
   mention: "is:pr is:open mentions:@me",
+} as const;
+
+/** The github source's review-request filter and reviewer-suggestion settings. */
+const REVIEWER_SETTINGS_SCHEMA = {
+  reviewRequestsSkipDrafts: {
+    type: "boolean",
+    title: "Ignore review requests on drafts",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS,
+  },
+  reviewRequestsSkipReviewed: {
+    type: "boolean",
+    title: "Ignore pull requests I already reviewed",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED,
+    description: "At their latest commit.",
+  },
+  reviewRequestsSkipTeamOnly: {
+    type: "boolean",
+    title: "Only direct review requests",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
+    description: "Ignore requests that reach you through a team or CODEOWNERS.",
+  },
+  reviewRequestsSkipTeamWhenReviewed: {
+    type: "boolean",
+    title: "Skip team requests someone else reviewed",
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
+  },
+  reviewRequestsMaxAgeDays: {
+    type: "integer",
+    title: "Ignore inactive review requests after (days)",
+    minimum: 0,
+    maximum: 365,
+    default: DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS,
+    description: "0 keeps them all.",
+  },
+  reviewerExclude: {
+    type: "string",
+    title: "Never suggest as reviewers",
+    default: DEFAULT_GITHUB_REVIEWER_EXCLUDE,
+    description: "Comma-separated GitHub logins.",
+  },
+  reviewerBots: {
+    type: "string",
+    title: "Bot accounts",
+    default: DEFAULT_GITHUB_REVIEWER_BOTS,
+    description: "Comma-separated GitHub logins treated as bots.",
+  },
+  reviewerFallback: {
+    type: "string",
+    title: "Fallback reviewers",
+    default: DEFAULT_GITHUB_REVIEWER_FALLBACK,
+    description:
+      "Comma-separated GitHub logins suggested when history names nobody.",
+  },
 } as const;
 
 export const githubSource: Source = {
@@ -57,6 +125,7 @@ export const githubSource: Source = {
         default: DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
         description: "Minimum time between review-request/mention searches.",
       },
+      ...REVIEWER_SETTINGS_SCHEMA,
     },
   },
   async snapshot(ctx) {
@@ -123,6 +192,9 @@ export function pullRequestFacts(
     author: status.author ?? null,
     viewerIsAuthor: status.viewerIsAuthor ?? null,
     targetEnvironment: pullRequestTargetEnvironment(status) ?? null,
+    reviewersRequested:
+      status.reviewRequested ||
+      (status.humanReviewSubmitted ?? status.reviewSubmitted),
   };
 }
 
@@ -161,8 +233,25 @@ async function unboundSnapshots(ctx: SourceContext): Promise<Snapshot[]> {
 
   const snapshots: Snapshot[] = [];
   let searched = false;
+  const searchReviewRequests = ctx.services.github.searchReviewRequests;
   for (const entity of wanted) {
     try {
+      if (entity === "reviewRequest" && searchReviewRequests) {
+        // Filtered requests are left out, so one that stops being filtered
+        // (a draft marked ready, new activity) appears then.
+        const filters = reviewRequestFilterSettings(ctx.settings);
+        const hits = await searchReviewRequests();
+        searched = true;
+        for (const hit of hits) {
+          if (reviewRequestSkipReason(hit, filters, now)) continue;
+          snapshots.push({
+            subject: `github/${entity}/${hit.repository}#${hit.number}`,
+            entity,
+            facts: reviewRequestFacts(hit),
+          });
+        }
+        continue;
+      }
       const hits = await search(UNBOUND_ENTITIES[entity]);
       searched = true;
       for (const hit of hits) {
@@ -190,5 +279,25 @@ function searchFacts(hit: SearchedPullRequest): Record<string, unknown> {
     url: hit.url,
     title: hit.title,
     author: hit.author ?? null,
+  };
+}
+
+/**
+ * A review request's facts: the search facts plus how you were asked. No
+ * age: a time-varying fact would diff (and emit an event) every tick; CEL
+ * can compare `createdAt` with `event.time`.
+ */
+export function reviewRequestFacts(
+  hit: ReviewRequestHit,
+): Record<string, unknown> {
+  return {
+    ...searchFacts(hit),
+    isDraft: hit.isDraft,
+    createdAt: hit.createdAt ?? null,
+    requestedDirectly: hit.requestedDirectly,
+    requestedAsCodeOwner: hit.requestedAsCodeOwner,
+    teamSlugs: hit.teamSlugs,
+    viewerHasReviewed: hit.viewerHasReviewed,
+    viewerReviewedHead: hit.viewerReviewedHead,
   };
 }

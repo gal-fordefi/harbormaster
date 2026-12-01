@@ -26,6 +26,8 @@ export interface PullRequestStatus {
   humanFeedbackOnHead?: boolean;
   reviewRequested: boolean;
   reviewSubmitted: boolean;
+  /** A human other than the author submitted a review (bots excluded, unlike `reviewSubmitted`). */
+  humanReviewSubmitted?: boolean;
   headRefOid?: string;
   /** `targetBranch` is absent when GitHub did not report the PR's base branch. */
   mergeCommit?: { oid: string; targetBranch?: string; url: string };

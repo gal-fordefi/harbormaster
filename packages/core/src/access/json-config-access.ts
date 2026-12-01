@@ -789,6 +789,12 @@ function normalizeLaunch(value: unknown): GlobalConfig["launch"] | undefined {
       value.commitPolicy,
     );
   }
+  if (value.multiLensReview !== undefined) {
+    launch.multiLensReview = normalizeBoolean(
+      "launch.multiLensReview",
+      value.multiLensReview,
+    );
+  }
   return launch;
 }
 

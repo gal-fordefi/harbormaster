@@ -28,7 +28,24 @@ export interface LaunchKickoffInput {
    * pushing or opening a PR. Absent = `agent`.
    */
   commitPolicy?: CommitPolicy;
+  /** `launch.multiLensReview`: a reviewer launch also gets {@link MULTI_LENS_REVIEW_INSTRUCTIONS}. */
+  multiLensReview?: boolean;
 }
+
+/**
+ * How a reviewer task reviews, ported from PR Ops' `/review-full` (three
+ * lenses plus an independent evidence pass), minus its Slack and
+ * subagent-model specifics: harness-neutral, and it never posts by itself.
+ */
+export const MULTI_LENS_REVIEW_INSTRUCTIONS = [
+  "How to review (multi-lens):",
+  "",
+  "- Gather first: the PR title and description (`gh pr view`), the linked ticket if one is referenced, and existing review threads. From them write down (a) the requirements and acceptance criteria, (b) every question the author asks reviewers, and (c) the author's concrete claims, split into diff-verifiable ones and external ones (preview output, live state, manual testing). If there is no description and no ticket, say so instead of inventing requirements.",
+  "- Review the diff through three lenses, separately: Security (authentication and authorization, secrets, injection, input validation at trust boundaries, unsafe defaults); Functionality (bugs, edge cases, error handling, and whether the change fully implements the requirements without unrelated scope); Coding standards (duplicated logic, functions doing more than one thing, dead code, unexplained magic values, misleading names, speculative generality, swallowed errors, plus the repository's own conventions in its AGENTS.md / CONTRIBUTING files). Use parallel subagents for the lenses if your agent has them.",
+  "- Verify independently; do not trust the description. Mark each requirement Met, Not met, or Cannot verify from the diff, with evidence (a file:line, a test that asserts it, or the relevant code). Mark external claims as author-asserted. Answer every question the author asked.",
+  "- Report: findings as one table (lens, severity, file:line, finding) sorted by severity, the requirements table, answers to the author's questions, 1-3 reviewer notes worth knowing (risks, rollout, test blind spots) when there are any, and a one-line verdict grounded in the requirements table: approve only with every requirement met and no high-severity finding; request changes for a high-severity finding or an unmet requirement; otherwise comment.",
+  "- Post the review on the pull request only when the prompt asks you to; otherwise report it to the user.",
+].join("\n");
 
 /**
  * The kickoff contract appended to every `launchTask` prompt. Adapted from
@@ -42,7 +59,8 @@ export interface LaunchKickoffInput {
  * become "stage with `git add`, never commit or push" and "propose the
  * message with `propose_commit`" (the user signs and pushes). A task AT
  * the max nesting depth gets one more point saying it cannot launch
- * subtasks. The tool name in point 6 is
+ * subtasks. A reviewer launch with `multiLensReview` ends with the
+ * multi-lens review instructions. The tool name in point 6 is
  * the catalog's `report_status` (see `tools/catalog.ts`).
  */
 export function buildLaunchKickoffPrompt(input: LaunchKickoffInput): string {
@@ -118,5 +136,8 @@ export function buildLaunchKickoffPrompt(input: LaunchKickoffInput): string {
   points.forEach((point, index) => {
     lines.push(`${index + 1}. ${point}`);
   });
+  if (pr?.role === "reviewer" && input.multiLensReview) {
+    lines.push("", MULTI_LENS_REVIEW_INSTRUCTIONS);
+  }
   return lines.join("\n");
 }

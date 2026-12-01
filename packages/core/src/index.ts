@@ -13,6 +13,7 @@ import {
   CodexSessionsReader,
   CursorChatsReader,
   GithubPrAccess,
+  GithubReviewerAccess,
   HttpVersionAccess,
   ImportHerdrAccess,
   JiraRestAccess,
@@ -57,6 +58,7 @@ import type {
 import type { JiraAccess } from "./contracts/jira.js";
 import { type CoreLogger, noopCoreLogger } from "./contracts/logger.js";
 import type { OnboardingProbeAccess } from "./contracts/onboarding.js";
+import type { ReviewerAccess } from "./contracts/reviewers.js";
 import type {
   Clock,
   IdGenerator,
@@ -89,6 +91,12 @@ export interface CoreOptions {
   ids?: IdGenerator;
   /** Overrides the gh-CLI-backed GitHub access; tests inject a fake `Execute` here instead of `GithubPrAccess()`'s default real `gh`. */
   pullRequests?: PullRequestAccess;
+  /**
+   * Overrides the gh-backed reviewer-suggestion access. Defaults to the real
+   * one only when `pullRequests` is not overridden, so a test with a fake
+   * GitHub never reaches the real `gh` through reviewer suggestions.
+   */
+  reviewers?: ReviewerAccess;
   /** Overrides the HTTPS version-endpoint access; tests inject a fake fetch here instead of `HttpVersionAccess()`'s default real `fetch`. */
   versions?: VersionAccess;
   /** Overrides the Slack Web API access (default: `SlackWebAccess`, token from the keychain or `HARBORMASTER_SLACK_TOKEN`); tests inject a fake. */
@@ -190,6 +198,9 @@ export function createCore(options: CoreOptions = {}): Core {
     options.pullRequests ?? new GithubPrAccess(),
     logger,
   );
+  const reviewers =
+    options.reviewers ??
+    (options.pullRequests ? undefined : new GithubReviewerAccess());
   const versions = options.versions ?? new HttpVersionAccess();
   const jira =
     options.jira === null ? undefined : (options.jira ?? new JiraRestAccess());
@@ -239,6 +250,7 @@ export function createCore(options: CoreOptions = {}): Core {
     scratch,
     launchFiles: new LocalLaunchFilesAccess(paths),
     pullRequests,
+    ...(reviewers ? { reviewers } : {}),
     versions,
     slack: options.slack ?? new SlackWebAccess(),
     messages,

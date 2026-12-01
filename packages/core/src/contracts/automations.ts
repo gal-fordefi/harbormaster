@@ -18,6 +18,7 @@ import type {
   TaskPullRequest,
   TaskState,
 } from "./model.js";
+import type { ReviewRequestHit } from "./reviewers.js";
 import type { SlackAccess } from "./slack.js";
 import type {
   TaskEnvironment,
@@ -166,6 +167,8 @@ export interface SourceServices {
     ): Promise<Array<{ oid: string; subject: string }>>;
     /** Open PRs matching a GitHub search query (`review-requested:@me`, `mentions:@me`); absent when the backend cannot search. */
     searchPullRequests?(query: string): Promise<SearchedPullRequest[]>;
+    /** Open PRs requesting the viewer's review, with how they asked (the `reviewRequest` filters); absent = the plain search. */
+    searchReviewRequests?(): Promise<ReviewRequestHit[]>;
   };
   http: {
     /** GET a small text document (cached ~5 minutes per URL). */
@@ -209,6 +212,8 @@ export interface SourcePullRequestFacts {
   humanFeedbackOnHead?: boolean;
   reviewRequested: boolean;
   reviewSubmitted: boolean;
+  /** A human other than the author submitted a review (bots excluded, unlike `reviewSubmitted`). */
+  humanReviewSubmitted?: boolean;
   headRefOid?: string;
   mergeCommit?: { oid: string; targetBranch?: string };
   mergedAt?: string;
@@ -426,7 +431,13 @@ export interface InboxActionInput {
   dedupeKey?: string;
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze" | "jiraApply";
+    action:
+      | "openTask"
+      | "createTask"
+      | "dismiss"
+      | "snooze"
+      | "jiraApply"
+      | "requestReviewers";
     with?: Record<string, unknown>;
   }>;
 }
