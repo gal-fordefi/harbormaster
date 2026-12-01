@@ -858,6 +858,23 @@ describe("harbormaster inbox list / resolve, events, automations, addons", () =>
     const usage = io();
     expect(await main(["events", "--bogus", "x"], usage)).toBe(64);
   });
+
+  it("hold puts a task on hold and --off releases it", async () => {
+    const task = await core.commands.createTask({
+      title: "Widget",
+      initialPrompt: "Widget",
+    });
+    const on = io();
+    expect(await main(["hold", task.id], on)).toBe(0);
+    expect(on.out()).toBe('"Widget" is on hold: PR care leaves it alone.\n');
+    expect((await core.commands.getTask(task.id))?.hold).toBe(true);
+    const off = io();
+    expect(await main(["hold", task.id, "--off", "--json"], off)).toBe(0);
+    expect(JSON.parse(off.out())).toEqual({ taskId: task.id, hold: false });
+    expect((await core.commands.getTask(task.id))?.hold).toBeUndefined();
+    expect(await main(["hold"], io())).toBe(64);
+    expect(await main(["hold", task.id, "--bogus"], io())).toBe(64);
+  });
 });
 
 describe("harbormaster automations: the deprecated rules names", () => {

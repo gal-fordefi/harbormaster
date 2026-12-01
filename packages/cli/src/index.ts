@@ -19,6 +19,7 @@
 //   harbormaster automations list | automations on | automations off | automations check [--task <id>] [--replay <from>]
 //   (`rules ...` and `events --rule` still work for one release and say so on stderr)
 //   harbormaster addons list
+//   harbormaster hold <taskId> [--off]
 //   harbormaster usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]
 //   harbormaster usage refresh <taskId> [--json]
 //   harbormaster doctor [--all-remotes] [--json]
@@ -183,6 +184,7 @@ function usage(): string {
     "  automations on | automations off          Turn the automations on or off",
     "  automations check [--task <id>] [--replay <from>] [--json]  Dry run over recorded events",
     "  addons list [--json]                      Built-in sources and installed addons",
+    "  hold <taskId> [--off] [--json]            Put a task on hold (PR care leaves it alone); --off releases it",
     "  usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]",
     "                                            Per-task token usage, most tokens first (default: all time); --json exports the rows",
     "  usage refresh <taskId> [--json]           Recompute one task's token usage from its session files",
@@ -1238,6 +1240,22 @@ export async function main(
       }
       throw new UsageError(
         "usage: automations list | automations on | automations off | automations check",
+      );
+    }
+    if (command === "hold") {
+      const [taskId, ...flagArgs] = rest;
+      if (!taskId || taskId.startsWith("--")) {
+        throw new UsageError("usage: hold <taskId> [--off]");
+      }
+      const flags = parseFlags(flagArgs);
+      const off = flags.has("off");
+      pick(flags, ["off"]);
+      return await runOp(
+        "task_hold",
+        { task: taskId, hold: !off },
+        flags,
+        socketPath,
+        io,
       );
     }
     if (command === "doctor") {
