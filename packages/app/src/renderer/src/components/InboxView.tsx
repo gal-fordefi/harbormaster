@@ -46,6 +46,7 @@ import { type InlineToken, parseMarkdown } from "../lib/inbox-markdown";
 import { isTypingTarget } from "../lib/keyboard-guard";
 import { modKeyLabel } from "../lib/platform";
 import { toDoneMutation } from "../lib/task-mutations";
+import { taskShells } from "../lib/task-shells";
 import { mountedTaskTail } from "../lib/terminal-tail";
 import { relativeTime } from "../lib/time-format";
 import type { InboxModel } from "../lib/use-inbox";
@@ -286,6 +287,15 @@ export function InboxView({
             onShowBoard?.(result.taskIds ?? []);
           } else if (button?.action === "openAutomations") {
             onOpenAutomations?.();
+          } else if (button?.action === "signAndPush" && result.signAndPush) {
+            // The commit runs in the user's own shell in the task, so a
+            // signing key can prompt; core resolves the item after the push.
+            const plan = result.signAndPush;
+            taskShells.request(plan.taskId, {
+              cwd: plan.cwd,
+              command: plan.command,
+            });
+            onOpenTask(plan.taskId);
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {
@@ -364,7 +374,7 @@ export function InboxView({
         );
         return;
       }
-      if (["A", "R", "E", "C", "D", "F"].includes(key)) {
+      if (["A", "R", "E", "C", "D", "F", "S"].includes(key)) {
         const action = actionByKey(selected, key);
         if (!action) return;
         event.preventDefault();

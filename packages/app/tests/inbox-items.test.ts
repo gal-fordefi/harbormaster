@@ -525,3 +525,59 @@ describe("snoozePresets", () => {
     expect(evening[2]?.until).toEqual(new Date(2026, 10, 23, 9, 0));
   });
 });
+
+describe("a Ready to sign & push item (docs/pr-ops-port/sign-gate.md)", () => {
+  it("shows as a Priority persisted entry whose Sign & push takes S (Edit message & sign has no key)", () => {
+    const data = {
+      taskId: "t1",
+      worktreePath: "/wt",
+      branch: "fix-1",
+      messageFile: "/s/t1.txt",
+      headCommit: "abc",
+    };
+    const item: InboxItem = {
+      id: "sign-1",
+      kind: "sign-and-push",
+      source: "harbormaster",
+      title: "Ready to sign & push: Task t1",
+      body: "**Branch:** `fix-1`",
+      taskId: "t1",
+      priority: true,
+      createdAt: "2026-11-11T09:00:00.000Z",
+      buttons: [
+        {
+          id: "sign-and-push",
+          label: "Sign & push",
+          action: "signAndPush",
+          with: data,
+        },
+        {
+          id: "edit-and-sign",
+          label: "Edit message & sign",
+          action: "signAndPush",
+          with: { ...data, edit: true },
+        },
+        {
+          id: "open",
+          label: "Open task",
+          action: "openTask",
+          with: { taskId: "t1" },
+        },
+        { id: "dismiss", label: "Dismiss", action: "dismiss" },
+      ],
+    };
+    const [entry] = assembleInbox(sources({ items: [item] }));
+    expect(entry).toMatchObject({
+      id: "sign-1",
+      persisted: true,
+      priority: true,
+      taskId: "t1",
+    });
+    expect(entry?.actions).toEqual([
+      { id: "button:sign-and-push", label: "Sign & push", key: "S" },
+      { id: "button:edit-and-sign", label: "Edit message & sign" },
+      { id: "button:open", label: "Open task", key: "O" },
+      { id: "button:dismiss", label: "Dismiss", key: "D" },
+    ]);
+  });
+});

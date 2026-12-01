@@ -1,11 +1,12 @@
 // Settings → Agents (docs/settings.md "Settings in v1"): default agent
 // (built-ins + custom agents), default model (from the `listModels`
 // catalog of the default agent; free text when it lists none), skipping
-// permission prompts for launched tasks, the concurrency cap, the max
+// permission prompts for launched tasks, who commits task work (the Sign &
+// Push gate, docs/pr-ops-port/sign-gate.md), the concurrency cap, the max
 // nesting depth (with a note when deeper trees exist), and the
 // custom agents as a read-only list (S9) with found / not found from the
 // same detection the wizard uses. "Overridden in N repositories" under the
-// default agent and the bypass switch (S8).
+// default agent, the bypass switch and who commits (S8).
 
 import { treesDeeperThan } from "@harbormaster/core/dist/engines/task-nesting.js";
 import { Check, X } from "lucide-react";
@@ -172,6 +173,12 @@ export function AgentsSection({
           note={overriddenHint(
             snapshot.overriddenIn["launch.bypassPermissions"],
           )}
+        />
+        <DescribedSetting
+          model={model}
+          snapshot={snapshot}
+          settingKey="launch.commitPolicy"
+          note={overriddenHint(snapshot.overriddenIn["launch.commitPolicy"])}
         />
         <DescribedSetting
           model={model}
