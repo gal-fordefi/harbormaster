@@ -13,6 +13,7 @@ export * from "./rules.js";
 export * from "./services.js";
 export * from "./settings.js";
 export * from "./sign-gate.js";
+export * from "./slack.js";
 export * from "./stages.js";
 export * from "./usage.js";
 export * from "./workspace.js";

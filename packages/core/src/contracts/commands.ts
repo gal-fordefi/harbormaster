@@ -71,6 +71,7 @@ import type {
 } from "./onboarding.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
 import type { ProposeCommitInput, ProposeCommitResult } from "./sign-gate.js";
+import type { SlackDraftInput, SlackDraftResult } from "./slack.js";
 import type { BoardView, StageCommandsContract } from "./stages.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
@@ -949,6 +950,14 @@ export interface CoreCommands extends StageCommandsContract {
    * worktree, live pane): "deployed and ready to land, mark it Done".
    */
   listReadyToLand(): Promise<ReadyToLandEntry[]>;
+  /**
+   * File a Slack message draft for approval (the `slack_draft` tool,
+   * docs/pr-ops-port/slack.md): a Priority inbox item showing where it goes
+   * and the text, with Send (`slackSend`) and Dismiss. Never sends. The
+   * destination is `permalink`'s thread, else `channelId`, else the task's
+   * Slack stage permalink; rejects when there is none.
+   */
+  draftSlackReply(input: SlackDraftInput): Promise<SlackDraftResult>;
   /**
    * The `createTask` rule action as a command (the inbox's "Create review
    * task", the composer's PR URL): a PR URL (or number with `repository`)

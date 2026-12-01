@@ -22,6 +22,8 @@ process.env.HARBORMASTER_SKIP_ONBOARDING ??= "1";
 // in main, and never overwrites what the developer copied. The packaged
 // app never sets it.
 process.env.HARBORMASTER_E2E_FAKE_CLIPBOARD ??= "1";
+// No e2e app reads the developer's Slack token or reaches Slack.
+process.env.HARBORMASTER_SLACK_DISABLED = "1";
 
 // Import existing work (docs/import.md): every launch reads agent sessions
 // from an EMPTY temp home and sees no running agents, so no spec ever reads

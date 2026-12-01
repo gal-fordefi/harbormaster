@@ -41,6 +41,10 @@ if (!process.env.HARBORMASTER_TEST_NO_GIT_NETWORK) {
   process.env.GIT_SSH_COMMAND = "false";
 }
 
+// Never read the developer's Slack token (keychain or env) or reach Slack:
+// the Slack access treats this as "no token" (tests inject a fake access).
+process.env.HARBORMASTER_SLACK_DISABLED = "1";
+
 afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });

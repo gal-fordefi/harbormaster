@@ -32,7 +32,8 @@ export interface DefaultAutomationBlock {
   /** The automation id (the pre-rename rule id, kept). */
   id: string;
   scope: DefaultScope;
-  mover: DefaultMover;
+  /** Absent for an automation no mover preceded: kept unless a legacy `movers: []` config froze every automatic move. */
+  mover?: DefaultMover;
   /** Comment + list entry, indented two spaces, ending in a newline. */
   yaml: string;
 }
@@ -252,6 +253,30 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
             - { label: Dismiss, action: dismiss }
 `,
   },
+  {
+    id: "slack-reply-resume",
+    scope: "general",
+    yaml: `  # Someone else replied in the Slack thread a task waits on (the slack
+  # source; needs a Slack token, docs/pr-ops-port/slack.md): the task goes
+  # back to In progress and its agent gets the reply (a message from an
+  # automation, so it waits for your approval in the inbox).
+  - id: slack-reply-resume
+    label: Slack reply
+    on: slack.thread.latestReplyAtChanged
+    if: >-
+      task.stage == "waiting-on-reply" && event.data.to != null &&
+      "latestReplyIsViewer" in facts.slack && facts.slack.latestReplyIsViewer == false
+    do:
+      - action: move
+        with: { to: in-progress }
+      - action: message
+        with:
+          text: |-
+            New reply from \${facts.slack.?latestReplyBy.orValue("someone")} in the Slack thread this task waits on (\${facts.slack.permalink}):
+
+            \${facts.slack.latestReplyText}
+`,
+  },
 ];
 
 /** Every shipped automation block (the "PR approved" one is new; the rest are 1:1 from the old defaults). */
@@ -336,7 +361,10 @@ function selectBlocks(
   return AUTOMATION_BLOCKS.filter(
     (block) =>
       block.scope === scope &&
-      (!options.movers || options.movers.includes(block.mover)) &&
+      (!options.movers ||
+        (block.mover === undefined
+          ? options.movers.length > 0
+          : options.movers.includes(block.mover))) &&
       !options.exclude?.has(block.id),
   );
 }

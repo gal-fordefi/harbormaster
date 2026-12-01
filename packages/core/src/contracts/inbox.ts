@@ -7,6 +7,7 @@
 
 import type { UndoImportResult } from "./import.js";
 import type { SignAndPushPlan } from "./sign-gate.js";
+import type { SlackPostResult } from "./slack.js";
 
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
 export interface InboxButton {
@@ -22,7 +23,10 @@ export interface InboxButton {
    * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
    * `signAndPush`: returns `signAndPush` (the commit + push line for a terminal pane in the
    * task's worktree) WITHOUT resolving the item: core never commits, and resolves it once it
-   * sees the pushed commit (docs/pr-ops-port/sign-gate.md).
+   * sees the pushed commit (docs/pr-ops-port/sign-gate.md);
+   * `slackSend`: posts the Slack draft in `with` (`SlackSendButtonInput`) and resolves the
+   * item (the post comes back as `slackPost`); a failed post rejects and leaves the item
+   * open with the error in its body.
    */
   action:
     | "openTask"
@@ -32,7 +36,8 @@ export interface InboxButton {
     | "showBoard"
     | "undoImport"
     | "openAutomations"
-    | "signAndPush";
+    | "signAndPush"
+    | "slackSend";
   with?: Record<string, unknown>;
 }
 
@@ -116,6 +121,8 @@ export interface ResolveInboxItemResult {
   undo?: UndoImportResult;
   /** `signAndPush`: what to run in a terminal pane in the task's worktree. */
   signAndPush?: SignAndPushPlan;
+  /** `slackSend`: the posted Slack message. */
+  slackPost?: SlackPostResult;
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

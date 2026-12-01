@@ -940,6 +940,49 @@ const importUndo: ToolDefinition = {
   },
 };
 
+const slackDraft: ToolDefinition = {
+  name: "slack_draft",
+  title: "Harbormaster Slack draft",
+  description:
+    "Draft a Slack message for the user to approve; this NEVER sends anything. The draft becomes a Priority item in the user's Harbormaster inbox showing where it goes and the exact text, with Send and Dismiss: only the user's Send posts it (as the user, with their Slack token). Pass permalink to reply in that message's thread, or channelId (C…, G… or D…) for a top-level message; inside a task waiting on a Slack thread both may be omitted and the task's thread permalink is used. Write the text exactly as it should appear in Slack (Slack mrkdwn).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: {
+        type: "string",
+        description: "The message text, exactly as it should be posted.",
+      },
+      permalink: {
+        type: "string",
+        description:
+          "A Slack message permalink (https://<workspace>.slack.com/archives/<channel>/p<digits>): the draft replies in its thread.",
+      },
+      channelId: {
+        type: "string",
+        description:
+          "A Slack channel id for a top-level message when there is no permalink.",
+      },
+    },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  async handler(args, { commands, caller }) {
+    const text = readString(args, "text", true);
+    const permalink = readString(args, "permalink")?.trim() || undefined;
+    const channelId = readString(args, "channelId")?.trim() || undefined;
+    const { item } = await commands.draftSlackReply({
+      text,
+      ...(permalink ? { permalink } : {}),
+      ...(channelId ? { channelId } : {}),
+      ...(caller.taskId ? { taskId: caller.taskId } : {}),
+    });
+    return {
+      text: `Drafted, not sent: the user approves it in the Harbormaster inbox ("${item.title}"). ${item.body?.split("\n", 1)[0] ?? ""}`.trim(),
+      details: { inboxItemId: item.id },
+    };
+  },
+};
+
 /** Every tool, in display order. The MCP server and the CLI enumerate exactly this. */
 export const TOOL_CATALOG: readonly ToolDefinition[] = [
   reportStatus,
@@ -955,6 +998,7 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   importUndo,
   resumeList,
   resumeSession,
+  slackDraft,
 ];
 
 export function findTool(name: string): ToolDefinition | undefined {

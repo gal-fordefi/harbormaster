@@ -296,6 +296,8 @@ export function InboxView({
               command: plan.command,
             });
             onOpenTask(plan.taskId);
+          } else if (button?.action === "slackSend") {
+            pushToast("Sent to Slack", "success");
           } else if (button?.action === "createTask" && result.taskId) {
             const created = result.taskId;
             pushToast(`Created: ${button.label}`, "success", {

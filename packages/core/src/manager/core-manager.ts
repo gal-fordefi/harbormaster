@@ -161,6 +161,12 @@ import type {
   ProposeCommitResult,
 } from "../contracts/sign-gate.js";
 import type {
+  SlackAccess,
+  SlackDraftInput,
+  SlackDraftResult,
+  SlackPostResult,
+} from "../contracts/slack.js";
+import type {
   BoardView,
   ChangeTaskTypeOptions,
   ChangeTaskTypeRefusal,
@@ -323,6 +329,7 @@ import {
   type SettingsSourceListing,
 } from "./settings-runtime.js";
 import { SignGateRuntime } from "./sign-gate-runtime.js";
+import { SlackRuntime } from "./slack-runtime.js";
 import { UsageRuntime } from "./usage-runtime.js";
 
 export interface CoreManagerDependencies {
@@ -386,6 +393,8 @@ export interface CoreManagerDependencies {
   inbox?: InboxAccess;
   /** The Sign & Push gate's git reads and message files (docs/pr-ops-port/sign-gate.md); `proposeCommit` throws without them. */
   signGate?: { staging: GitStagingAccess; messages: CommitMessageFileAccess };
+  /** Slack Web API (the slack source, the Slack outbox's Send); without it Send fails and the source stays quiet. */
+  slack?: SlackAccess;
   /** The first-run wizard's machine probes; onboarding commands throw "onboarding is not configured" without it. */
   onboarding?: OnboardingProbeAccess;
   /** Operation log (`[core:<scope>]` lines); silent without it. */
@@ -549,6 +558,8 @@ export class CoreManager implements CoreCommands {
   private readonly importer: ImportRuntime;
   /** The Human Sign & Push gate (see sign-gate-runtime.ts). */
   private readonly signGate: SignGateRuntime | undefined;
+  /** The approval-gated Slack outbox (see slack-runtime.ts, docs/pr-ops-port/slack.md). */
+  private readonly slackOutbox: SlackRuntime;
   /** Tasks the running refresh observes (for its completion line). */
   private refreshTaskCount = 0;
   /** Last logged safe-Done cleanup refusal per task (log dedupe). */
@@ -672,6 +683,16 @@ export class CoreManager implements CoreCommands {
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
+    this.slackOutbox = new SlackRuntime({
+      ...(deps.slack ? { slack: deps.slack } : {}),
+      getTask: (taskId) => deps.tasks.getTask(taskId),
+      addInboxItem: (fields) => this.addInboxItem(fields),
+      updateInboxItem: (id, patch) => this.requireInbox().update(id, patch),
+      ...(deps.rules ? { audit: deps.rules.audit } : {}),
+      ids: deps.ids,
+      now: () => deps.clock.now(),
+      logger: this.log,
+    });
     this.rules = deps.rules
       ? new AutomationsRuntime({
           automations: deps.rules.files,
@@ -727,6 +748,7 @@ export class CoreManager implements CoreCommands {
               agent: (taskId) => this.agentActivity(taskId),
               worktreeDirty: async (taskId) => this.worktreeDirtyFact(taskId),
             },
+            ...(deps.slack ? { slack: deps.slack } : {}),
           },
         })
       : undefined;
@@ -5532,6 +5554,7 @@ export class CoreManager implements CoreCommands {
     let taskId: string | undefined;
     let taskIds: string[] | undefined;
     let undo: UndoImportResult | undefined;
+    let slackPost: SlackPostResult | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5596,6 +5619,14 @@ export class CoreManager implements CoreCommands {
         throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
       }
       undo = await this.undoImport(button.with.batchId);
+    } else if (button?.action === "slackSend") {
+      try {
+        slackPost = await this.slackOutbox.send(existing, button);
+      } catch (error) {
+        // The item stays open with the error on it.
+        this.deps.events.emit("inbox-changed", {});
+        throw error;
+      }
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5608,7 +5639,12 @@ export class CoreManager implements CoreCommands {
       ...(taskId ? { taskId } : {}),
       ...(taskIds ? { taskIds } : {}),
       ...(undo ? { undo } : {}),
+      ...(slackPost ? { slackPost } : {}),
     };
+  }
+
+  async draftSlackReply(input: SlackDraftInput): Promise<SlackDraftResult> {
+    return this.slackOutbox.draft(input);
   }
 
   async evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]> {

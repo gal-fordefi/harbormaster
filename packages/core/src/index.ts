@@ -38,6 +38,7 @@ import {
   LocalTaskAttachmentAccess,
   PiSessionsReader,
   SessionPresenceAccess,
+  SlackWebAccess,
   timedPullRequestAccess,
   timedWorktreeAccess,
 } from "./access/index.js";
@@ -58,6 +59,7 @@ import type {
   IdGenerator,
   ReviewSupportProbeAccess,
 } from "./contracts/services.js";
+import type { SlackAccess } from "./contracts/slack.js";
 import { PiHarnessAdapter } from "./harness/pi-adapter.js";
 import { createHarnessRegistry, HarnessRegistry } from "./harness/registry.js";
 import { CoreManager } from "./manager/core-manager.js";
@@ -86,6 +88,8 @@ export interface CoreOptions {
   pullRequests?: PullRequestAccess;
   /** Overrides the HTTPS version-endpoint access; tests inject a fake fetch here instead of `HttpVersionAccess()`'s default real `fetch`. */
   versions?: VersionAccess;
+  /** Overrides the Slack Web API access (default: `SlackWebAccess`, token from the keychain or `HARBORMASTER_SLACK_TOKEN`); tests inject a fake. */
+  slack?: SlackAccess;
   /** Overrides the Pi harness adapter (presence + messaging capabilities); tests inject a fake presence/capabilities here. Defaults to a `PiHarnessAdapter` on the same state dir and clock. */
   harness?: HarnessAdapter;
   /**
@@ -223,6 +227,7 @@ export function createCore(options: CoreOptions = {}): Core {
     launchFiles: new LocalLaunchFilesAccess(paths),
     pullRequests,
     versions,
+    slack: options.slack ?? new SlackWebAccess(),
     messages,
     harness,
     harnesses,

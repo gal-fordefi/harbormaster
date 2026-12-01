@@ -595,6 +595,7 @@ describe("settings commands and change reactions", () => {
       "harbormaster",
       "github",
       "version-endpoint",
+      "slack",
       "pinger",
     ]);
     expect(settings.sources.find((source) => source.id === "github")).toEqual(

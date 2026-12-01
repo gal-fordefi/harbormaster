@@ -85,6 +85,9 @@ export const DEFAULT_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_GITHUB_SEARCH_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS = false;
 export const DEFAULT_GITHUB_WATCH_MENTIONS = false;
+/** The slack source's settings defaults (`sources.slack.settings.*`, engines/sources/slack-source.ts). */
+export const DEFAULT_SLACK_POLL_INTERVAL_MS = 120_000;
+export const DEFAULT_SLACK_ENABLED = true;
 
 /** Every UI-exposed setting that maps to a config key ("Settings in v1"). */
 export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
