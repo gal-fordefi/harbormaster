@@ -291,6 +291,7 @@ describe("the shipped default automations", () => {
       "event.data.to == true",
     ),
     "review-requested-inbox": undefined,
+    "harbormaster-error-inbox": undefined,
   };
 
   const automations = Object.entries(defaultAutomationFiles()).flatMap(

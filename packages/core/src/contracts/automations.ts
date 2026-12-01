@@ -10,6 +10,7 @@
 // This file replaces `contracts/rules.ts`, which now only re-exports it with
 // the pre-rename names as deprecated aliases.
 
+import type { ErrorSignalAccess } from "./errors.js";
 import type {
   PullRequestRole,
   TaskKind,
@@ -172,6 +173,8 @@ export interface SourceServices {
     /** Uncommitted changes in the task's git worktree; `undefined` without one; throws when git cannot be read. */
     worktreeDirty(taskId: string): Promise<boolean | undefined>;
   };
+  /** Harbormaster's own logs behind the `errors` source; absent in hand-built runtimes (the source then reports nothing). */
+  errors?: ErrorSignalAccess;
 }
 
 /** What the github source reads per observed PR (a superset of `PullRequestStatus`). */
@@ -390,6 +393,11 @@ export interface InboxActionInput {
   body?: string;
   /** `false` files the item under Other instead of Priority (default true). */
   priority?: boolean;
+  /**
+   * Stable identity of what the item is about: not filed again while an item
+   * with the same key is open or snoozed, or was dismissed (engines/inbox-dedupe.ts).
+   */
+  dedupeKey?: string;
   buttons?: Array<{
     label: string;
     action: "openTask" | "createTask" | "dismiss" | "snooze";

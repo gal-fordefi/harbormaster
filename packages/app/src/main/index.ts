@@ -353,8 +353,9 @@ if (process.env.HARBORMASTER_USER_DATA_DIR) {
 // error` call is teed here in addition to its normal stdout/stderr
 // destination, so the `[main] uncaughtException` stdout grep e2e relies on
 // keeps working unchanged.
+const mainLogPath = join(app.getPath("userData"), "logs", "main.log");
 const appLog = createAppLog(
-  join(app.getPath("userData"), "logs", "main.log"),
+  mainLogPath,
   undefined,
   // Identical lines within 60 s are written once (see log-dedupe.ts).
   { dedupe: createLogDedupe() },
@@ -504,6 +505,8 @@ const core = createCore({
   stateDir: activeStateDir,
   ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
   logger: consoleCoreLogger(console),
+  // The `errors` source watches this log (and its rotated siblings).
+  appLogFile: mainLogPath,
   versions: versionAccess,
   // Hand edits of config.json reach open windows (docs/settings.md S4).
   watchConfig: true,

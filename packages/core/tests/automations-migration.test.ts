@@ -92,7 +92,10 @@ describe("planning the migration", () => {
       "reviewer-pr-closed",
     ]);
     const none = byVariant([]);
-    expect(Object.values(none).flatMap(ids)).toEqual([]);
+    // Only the automation no retired mover did (the error monitor's) is left.
+    expect(Object.values(none).flatMap(ids)).toEqual([
+      "harbormaster-error-inbox",
+    ]);
     expect(none).toEqual(defaultAutomationFiles({ movers: [] }));
   });
 

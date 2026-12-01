@@ -247,6 +247,7 @@ export const AUTOMATIONS_SCHEMA = {
         title: { type: "string", minLength: 1 },
         body: { type: "string" },
         priority: { anyOf: [{ type: "boolean" }, TEMPLATE] },
+        dedupeKey: { type: "string", minLength: 1 },
         buttons: {
           type: "array",
           items: {

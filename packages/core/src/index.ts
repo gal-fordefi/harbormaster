@@ -25,6 +25,7 @@ import {
   LocalAddonAccess,
   LocalAutomationsFileAccess,
   LocalEnvironmentProbeAccess,
+  LocalErrorSignalAccess,
   LocalGitRepositoryAccess,
   LocalGitWorktreeAccess,
   LocalLaunchFilesAccess,
@@ -101,6 +102,12 @@ export interface CoreOptions {
    * absent, core logs nothing.
    */
   logger?: CoreLogger;
+  /**
+   * The host's own log file (the app: `<userData>/logs/main.log`), watched
+   * with its rotated siblings by the `errors` source. Absent: the source
+   * watches only the automations audit log.
+   */
+  appLogFile?: string;
   /** Overrides `doctor`'s machine probes; tests inject fakes. */
   environment?: EnvironmentProbeAccess;
   /** The Pi extension source the host bundles, compared by `doctor`'s `agents.pi-extension` check. */
@@ -234,6 +241,10 @@ export function createCore(options: CoreOptions = {}): Core {
       state: new JsonSourceStateAccess(paths.sourcesDir),
       audit: new JsonlAuditLogAccess(paths.eventsDir),
       addons: new LocalAddonAccess(paths.addonsDir),
+      errors: new LocalErrorSignalAccess({
+        ...(options.appLogFile ? { appLogFile: options.appLogFile } : {}),
+        auditDir: paths.eventsDir,
+      }),
     },
     inbox: new JsonInboxAccess(paths.inboxFile, paths.inboxLockFile),
     onboarding: options.onboarding ?? new LocalOnboardingProbeAccess(),

@@ -158,6 +158,7 @@ export interface AutomationsRuntimeDependencies {
     github: Omit<SourceServices["github"], "observed">;
     http: SourceServices["http"];
     tasks?: SourceServices["tasks"];
+    errors?: SourceServices["errors"];
   };
   /**
    * Hands the loaded task types to the manager (`CoreManager.setTaskTypes`):
@@ -254,6 +255,9 @@ export class AutomationsRuntime {
       },
       http: this.deps.services.http,
       ...(this.deps.services.tasks ? { tasks: this.deps.services.tasks } : {}),
+      ...(this.deps.services.errors
+        ? { errors: this.deps.services.errors }
+        : {}),
     };
 
     // 1. Sources → events (snapshot diffs + pushed events).
@@ -552,7 +556,7 @@ export class AutomationsRuntime {
       name: BUILTIN_ADDON_NAME,
       version: "1",
       description:
-        "Sources shipped with Harbormaster: the board itself, GitHub pull requests, deployment version endpoints.",
+        "Sources shipped with Harbormaster: the board itself, GitHub pull requests, deployment version endpoints, Harbormaster's own errors.",
       builtin: true,
       readOnly: true,
       sources: builtinSources.map((source) => ({

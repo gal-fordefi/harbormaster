@@ -63,6 +63,8 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   title: "item title",
   body: "markdown body",
   priority: "`false` files it under Other instead of Priority (default `true`)",
+  dedupeKey:
+    "stable id of what the item is about: not filed again while an item with the same key is open or snoozed, or ever after one was dismissed",
   buttons:
     "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
 };
@@ -317,6 +319,13 @@ Built-in sources and entities:
   \`harbormaster.task.worktree.dirtyChanged\` (uncommitted changes in an In progress
   task's worktree), e.g. "agent idle + dirty worktree → \`message\`
   \`/plannotator-review\`" (no such automation ships).
+- \`errors.error.*\`: Harbormaster's own recurring errors (its main.log and failed
+  or warning entries of this audit log), one subject \`errors/<fingerprint>\` per
+  error over the threshold (\`sources.errors.settings.minOccurrences\` within
+  \`windowMinutes\`); \`errors.error.appeared\` when one crosses it. Facts:
+  \`fingerprint\`, \`summary\`, \`count\`, \`windowCount\`, \`firstSeen\`, \`lastSeen\`,
+  \`sample\`, \`origin\` (\`log\` | \`audit\`), \`threshold\`, \`windowMinutes\`,
+  \`logFile\`, \`auditDir\`, \`repository\` (the Harbormaster checkout or \`null\`). No task.
 
 ### \`if\`: a CEL condition
 

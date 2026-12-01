@@ -44,6 +44,7 @@ import type {
   DoctorReport,
   EnvironmentProbeAccess,
 } from "../contracts/doctor.js";
+import type { ErrorSignalAccess } from "../contracts/errors.js";
 import type {
   PullRequestAccess,
   PullRequestPreview,
@@ -203,6 +204,7 @@ import {
   isTransientError,
 } from "../engines/connectivity.js";
 import { environmentsOf } from "../engines/deployment.js";
+import { inboxDedupeHold } from "../engines/inbox-dedupe.js";
 import { applyInboxPriorityFilter } from "../engines/inbox-priority.js";
 import { buildLaunchKickoffPrompt } from "../engines/launch-kickoff.js";
 import {
@@ -373,6 +375,8 @@ export interface CoreManagerDependencies {
     state: SourceStateAccess;
     audit: AuditLogAccess;
     addons?: AddonAccess;
+    /** Harbormaster's own logs for the `errors` source (none: it reports nothing). */
+    errors?: ErrorSignalAccess;
   };
   /** Persisted inbox; inbox commands throw "inbox is not configured" without it. */
   inbox?: InboxAccess;
@@ -697,6 +701,7 @@ export class CoreManager implements CoreCommands {
               agent: (taskId) => this.agentActivity(taskId),
               worktreeDirty: async (taskId) => this.worktreeDirtyFact(taskId),
             },
+            ...(deps.rules.errors ? { errors: deps.rules.errors } : {}),
           },
         })
       : undefined;
@@ -3567,7 +3572,22 @@ export class CoreManager implements CoreCommands {
       move: (task, move, protectedPaths, warnings) =>
         this.executeAutomationMove(task, move, protectedPaths, warnings),
       inbox: async (input, provenance) => {
+        const dedupeKey =
+          typeof input.dedupeKey === "string" && input.dedupeKey.trim()
+            ? input.dedupeKey.trim()
+            : undefined;
+        const held = dedupeKey
+          ? inboxDedupeHold(await this.requireInbox().list(), dedupeKey)
+          : undefined;
+        if (held) {
+          return {
+            outcome: "skipped",
+            detail: held.detail,
+            reason: held.reason,
+          };
+        }
         const item = await this.addInboxItem({
+          ...(dedupeKey ? { dedupeKey } : {}),
           kind: "rule",
           ...(provenance.source ? { source: provenance.source } : {}),
           ...(input.priority === false || String(input.priority) === "false"

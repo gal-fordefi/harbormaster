@@ -363,6 +363,10 @@
             }
           ]
         },
+        "dedupeKey": {
+          "type": "string",
+          "minLength": 1
+        },
         "buttons": {
           "type": "array",
           "items": {
