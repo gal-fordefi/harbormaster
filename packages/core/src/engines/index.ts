@@ -15,6 +15,7 @@ export * from "./repository-label.js";
 export * from "./review-support.js";
 export * from "./session-file-check.js";
 export * from "./settings.js";
+export * from "./slack-permalink.js";
 export * from "./sources/index.js";
 export * from "./stage-behaviors.js";
 export * from "./task-nesting.js";
