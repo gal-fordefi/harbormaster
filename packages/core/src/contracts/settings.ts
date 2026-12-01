@@ -84,6 +84,9 @@ export const DEFAULT_NOTIFICATIONS_ENABLED = true;
 export const DEFAULT_GITHUB_SEARCH_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS = false;
 export const DEFAULT_GITHUB_WATCH_MENTIONS = false;
+/** The errors source's settings defaults (`sources.errors.settings.*`, engines/sources/errors-source.ts). */
+export const DEFAULT_ERRORS_MIN_OCCURRENCES = 3;
+export const DEFAULT_ERRORS_WINDOW_MINUTES = 60;
 
 /** Every UI-exposed setting that maps to a config key ("Settings in v1"). */
 export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [

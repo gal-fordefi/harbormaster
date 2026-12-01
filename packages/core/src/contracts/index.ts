@@ -1,6 +1,7 @@
 export * from "./automations.js";
 export * from "./commands.js";
 export * from "./doctor.js";
+export * from "./errors.js";
 export * from "./events.js";
 export * from "./harness.js";
 export * from "./import.js";
