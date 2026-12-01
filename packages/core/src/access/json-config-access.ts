@@ -683,6 +683,15 @@ function normalizeDeployment(
     if (stage.options !== undefined && stage.hook === undefined) {
       throw new Error(`${stageAt}.options requires a hook`);
     }
+    if (
+      stage.aliases !== undefined &&
+      (!Array.isArray(stage.aliases) ||
+        stage.aliases.some(
+          (alias) => typeof alias !== "string" || !alias.trim(),
+        ))
+    ) {
+      throw new Error(`${stageAt}.aliases must be an array of names`);
+    }
     return {
       id: stage.id,
       label: typeof stage.label === "string" ? stage.label.trim() : stage.id,
@@ -691,6 +700,9 @@ function normalizeDeployment(
       // hotfixDepth) are preserved verbatim: hooks own their own validation.
       ...(stage.options
         ? { options: stage.options as Record<string, unknown> }
+        : {}),
+      ...(stage.aliases
+        ? { aliases: (stage.aliases as string[]).map((alias) => alias.trim()) }
         : {}),
     };
   });

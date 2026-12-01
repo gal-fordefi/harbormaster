@@ -694,6 +694,46 @@ describe("GithubPrAccess rules-engine facts", () => {
     ).rejects.toThrow("not found");
   });
 
+  it("reads the PR body and label names (the target-env tag) over GraphQL and gh pr list", async () => {
+    const graphql = vi.fn(async () =>
+      JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              ...node,
+              body: "Fix\n\ntarget-env: staging",
+              labels: { nodes: [{ name: "bug" }, { name: "target-env:pre" }] },
+            },
+          },
+        },
+      }),
+    );
+    const viewed = await new GithubPrAccess(graphql).view(repositoryId, 9);
+    expect(String(graphql.mock.calls[0]?.[1])).toContain(
+      "body labels(first: 20) { nodes { name } }",
+    );
+    expect(viewed).toMatchObject({
+      body: "Fix\n\ntarget-env: staging",
+      labels: ["bug", "target-env:pre"],
+    });
+
+    const list = vi.fn(async (_command: string, _args: string[]) =>
+      JSON.stringify([
+        {
+          number: 12,
+          url: "https://github/pr/12",
+          state: "OPEN",
+          body: null,
+          labels: [{ name: "target-env:none" }],
+        },
+      ]),
+    );
+    const status = await new GithubPrAccess(list).status(repositoryId, "b");
+    expect(list.mock.calls[0]?.[1].at(-1)).toContain("body,labels");
+    expect(status?.body).toBeUndefined();
+    expect(status?.labels).toEqual(["target-env:none"]);
+  });
+
   it("searchPullRequests() normalizes repositories from a GitHub search", async () => {
     const execute = vi.fn(async () =>
       JSON.stringify({

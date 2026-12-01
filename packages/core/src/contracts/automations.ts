@@ -120,6 +120,13 @@ export interface AutomationTaskView {
   stageInputs: Record<string, string>;
   /** The deploy environment while in a deploy stage, `null` otherwise. */
   environment: TaskEnvironment | null;
+  /**
+   * Where the task's deployment ends: a `repo.deployment.environments` id,
+   * `"none"` (no deployment after merge), or `null` (no target, or one no
+   * environment matches: the whole pipeline). The task's override wins
+   * over its PR's `target-env:` tag.
+   */
+  targetEnvironment: string | null;
   /** `completed` | `dropped` for a Done task, `null` otherwise. */
   outcome: TaskOutcome | null;
   branch: string | null;
@@ -195,6 +202,9 @@ export interface SourcePullRequestFacts {
   unresolvedThreads?: number;
   lastAuthorActivityAt?: string;
   lastReviewerActivityAt?: string;
+  /** PR description, read for its `target-env:` tag (never a fact itself). */
+  body?: string;
+  labels?: string[];
 }
 
 /** One PR from a GitHub search (unbound github facts). */

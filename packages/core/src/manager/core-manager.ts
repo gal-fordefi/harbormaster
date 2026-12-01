@@ -249,6 +249,7 @@ import {
   type StageBehaviorEnterResult,
   type StageRecord,
 } from "../engines/stage-behaviors.js";
+import { pullRequestTargetEnvironment } from "../engines/target-environment.js";
 import {
   atMaxDepth,
   childLaunchRefusal,
@@ -315,6 +316,7 @@ import {
   SettingsRuntime,
   type SettingsSourceListing,
 } from "./settings-runtime.js";
+import { TargetEnvironmentRuntime } from "./target-environment-runtime.js";
 import { UsageRuntime } from "./usage-runtime.js";
 
 export interface CoreManagerDependencies {
@@ -537,6 +539,8 @@ export class CoreManager implements CoreCommands {
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
   private readonly importer: ImportRuntime;
+  /** Per-task target environment overrides (see target-environment-runtime.ts). */
+  private readonly targets: TargetEnvironmentRuntime;
   /** Tasks the running refresh observes (for its completion line). */
   private refreshTaskCount = 0;
   /** Last logged safe-Done cleanup refusal per task (log dedupe). */
@@ -570,6 +574,12 @@ export class CoreManager implements CoreCommands {
       logger: this.log,
       adapterFor: (task) => this.usageAdapterFor(task),
       bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
+      publish: (task) => this.publishTaskChange(task),
+    });
+    this.targets = new TargetEnvironmentRuntime({
+      tasks: deps.tasks,
+      config: deps.config,
+      clock: deps.clock,
       publish: (task) => this.publishTaskChange(task),
     });
     this.settings = new SettingsRuntime({
@@ -3143,6 +3153,13 @@ export class CoreManager implements CoreCommands {
     await this.deps.tasks.replaceTask(next);
     await this.publishTaskChange(next);
     return next;
+  }
+
+  setTaskTargetEnvironment(
+    taskId: string,
+    target: string | null,
+  ): Promise<Task> {
+    return this.targets.set(taskId, target);
   }
 
   async listDescendants(taskId: string): Promise<Task[]> {
@@ -6232,6 +6249,7 @@ function toTaskPullRequest(
         : status.isDraft
           ? "draft"
           : "open";
+  const targetEnvironment = pullRequestTargetEnvironment(status);
   return {
     number: status.number,
     url: status.url,
@@ -6256,6 +6274,7 @@ function toTaskPullRequest(
         }
       : {}),
     ...(role ? { role } : {}),
+    ...(targetEnvironment ? { targetEnvironment } : {}),
   };
 }
 
@@ -6280,7 +6299,8 @@ function prEquals(a: TaskPullRequest | undefined, b: TaskPullRequest): boolean {
     a.headRefOid === b.headRefOid &&
     a.mergeCommit?.oid === b.mergeCommit?.oid &&
     a.mergeCommit?.targetBranch === b.mergeCommit?.targetBranch &&
-    a.role === b.role
+    a.role === b.role &&
+    a.targetEnvironment === b.targetEnvironment
   );
 }
 

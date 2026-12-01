@@ -92,6 +92,8 @@ export interface TaskPullRequest {
    * `viewerDidAuthor` on the first observation. Absent = author.
    */
   role?: PullRequestRole;
+  /** The PR's `target-env:` tag (body line or label), normalized (`production`, `pre`, `staging`, `none`). */
+  targetEnvironment?: string;
 }
 
 /**
@@ -108,6 +110,8 @@ export interface DeploymentStageConfig {
   hook?: string;
   /** Opaque options the source reads (e.g. `{ url, hotfixScan, hotfixDepth }`). */
   options?: Record<string, unknown>;
+  /** Extra names a target environment (`target-env: <name>`) matches this environment by (e.g. `["production"]` for `eu`). */
+  aliases?: string[];
 }
 
 /** Declarative deployment pipeline for one repository, from the global config. */
@@ -239,6 +243,12 @@ export interface Task {
   branch?: string;
   /** Branch this task's work will land on (e.g. "main"). */
   targetBranch?: string;
+  /**
+   * The user's target deploy environment override (an environment id or
+   * `production` / `pre` / `staging` / `none`; `CoreCommands.setTaskTargetEnvironment`).
+   * Wins over the PR's `target-env:` tag; absent = the PR's tag, if any.
+   */
+  targetEnvironment?: string;
   /** Pull-request linkage, once opened; kept current by `CoreCommands.refresh()`. */
   pr?: TaskPullRequest;
   /** Opaque reference to a tracked issue, resolved in a later phase. */

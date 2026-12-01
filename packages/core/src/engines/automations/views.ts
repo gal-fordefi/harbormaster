@@ -12,6 +12,7 @@ import type {
   Task,
 } from "../../contracts/model.js";
 import type { TaskPhase } from "../../contracts/stages.js";
+import { taskTargetEnvironment } from "../target-environment.js";
 
 /** The task's phase (the load-time migration fills it for every task). */
 export function taskPhaseOf(task: Task): TaskPhase {
@@ -53,6 +54,7 @@ export function toAutomationTaskView(task: Task): AutomationTaskView {
     stage: taskStageOf(task),
     stageInputs: { ...(task.stageInputs ?? {}) },
     environment: task.environment ? { ...task.environment } : null,
+    targetEnvironment: taskTargetEnvironment(task, []),
     // A Done task from before endings existed was completed (docs/language.md "Persisted state").
     outcome:
       task.outcome ?? (taskPhaseOf(task) === "done" ? "completed" : null),
@@ -62,6 +64,17 @@ export function toAutomationTaskView(task: Task): AutomationTaskView {
     parentTaskId: task.parentTaskId ?? null,
     createdAt: task.createdAt,
     phaseChangedAt: task.stateChangedAt,
+  };
+}
+
+/** {@link toAutomationTaskView} with `targetEnvironment` resolved against the task's repository environments. */
+export function toAutomationTaskViewIn(
+  task: Task,
+  environments: readonly DeploymentStageConfig[],
+): AutomationTaskView {
+  return {
+    ...toAutomationTaskView(task),
+    targetEnvironment: taskTargetEnvironment(task, environments),
   };
 }
 

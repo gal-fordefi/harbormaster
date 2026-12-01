@@ -2,7 +2,7 @@
 // (non-archived) task, so every move — manual or automation-driven — becomes
 // a `harbormaster.task.<field>Changed` event on the next tick
 // (`phaseChanged`, `stageChanged`, `typeChanged`, `outcomeChanged`,
-// `environmentChanged`) and automations re-evaluate when a task enters the
+// `environmentChanged`, `targetEnvironmentChanged`) and automations re-evaluate when a task enters the
 // stage they care about. `pipeline` (the repository's environment ids)
 // changes when the config does, so e.g. an environment-less production wait
 // adopts a newly configured pipeline.
@@ -92,6 +92,9 @@ export const harbormasterSource: Source = {
           stage: task.stage,
           outcome: task.outcome,
           environment: task.environment?.id ?? null,
+          ...(task.targetEnvironment
+            ? { targetEnvironment: task.targetEnvironment }
+            : {}),
           repository: task.repository,
           branch: task.branch,
           pipeline: task.repository
