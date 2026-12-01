@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   GithubPrAccess,
   STATUS_LOOKUP_TIMEOUT_MS,
+  summarizeFailingChecks,
 } from "../src/access/github-pr-access.js";
 import type { RunOptions } from "../src/utilities/run.js";
 
@@ -729,5 +730,176 @@ describe("GithubPrAccess rules-engine facts", () => {
     expect(execute.mock.calls[0]?.[1]).toContain(
       "q=is:pr review-requested:@me",
     );
+  });
+});
+
+describe("PR care facts (docs/pr-ops-port/pr-care.md)", () => {
+  const run = (id: number) =>
+    `https://github.com/acme/widgets/actions/runs/${id}/job/1`;
+
+  it("summarizeFailingChecks keeps the newest run per name, sorted, with Actions run ids", () => {
+    expect(
+      summarizeFailingChecks([
+        // Re-run that passed: the older failure no longer counts.
+        { name: "lint", conclusion: "FAILURE", detailsUrl: run(10) },
+        { name: "lint", conclusion: "SUCCESS", detailsUrl: run(11) },
+        // Re-run that failed again: counted once, newest run id.
+        { name: "test", conclusion: "SUCCESS", detailsUrl: run(10) },
+        { name: "test", conclusion: "TIMED_OUT", detailsUrl: run(100) },
+        { name: "build", conclusion: "STARTUP_FAILURE", detailsUrl: run(99) },
+        // Still running after a failure: not failing yet.
+        {
+          name: "e2e",
+          conclusion: "FAILURE",
+          completedAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          name: "e2e",
+          conclusion: null,
+          status: "IN_PROGRESS",
+          startedAt: "2026-01-02T00:00:00Z",
+        },
+        // A skipped matrix placeholder is not a failure.
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal GitHub Actions expression.
+        { name: "deploy (${{ matrix.env }})", conclusion: "CANCELLED" },
+        {
+          __typename: "StatusContext",
+          context: "ci/legacy",
+          state: "ERROR",
+          targetUrl: "https://ci.example/1",
+        },
+        null,
+      ]),
+    ).toEqual({
+      names: ["build", "ci/legacy", "test"],
+      runIds: ["99", "100"],
+    });
+    expect(summarizeFailingChecks([])).toEqual({ names: [], runIds: [] });
+  });
+
+  it("statusMany maps mergeable, failing checks and body, and counts threads the viewer never replied to (memoized)", async () => {
+    const pr = {
+      number: 12,
+      url: "https://github.com/acme/widgets/pull/12",
+      state: "OPEN",
+      isDraft: false,
+      headRefOid: "head",
+      reviewDecision: null,
+      reviewRequests: { totalCount: 0 },
+      reviews: { nodes: [] },
+      mergeable: "CONFLICTING",
+      body: "Do not merge yet",
+      reviewThreads: {
+        nodes: [
+          { isResolved: false },
+          { isResolved: false },
+          { isResolved: true },
+        ],
+      },
+      commits: {
+        nodes: [
+          {
+            commit: {
+              statusCheckRollup: {
+                state: "FAILURE",
+                contexts: {
+                  nodes: [
+                    { name: "test", conclusion: "FAILURE", detailsUrl: run(7) },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const execute = vi.fn(async (_command: string, args: string[]) => {
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (query.includes("pullRequest(number:")) {
+        return JSON.stringify({
+          data: {
+            repository: {
+              p0: {
+                reviewThreads: {
+                  nodes: [
+                    // The user already answered this one: not untouched.
+                    {
+                      isResolved: false,
+                      comments: {
+                        nodes: [
+                          { viewerDidAuthor: false },
+                          { viewerDidAuthor: true },
+                        ],
+                      },
+                    },
+                    {
+                      isResolved: false,
+                      comments: { nodes: [{ viewerDidAuthor: false }] },
+                    },
+                    {
+                      isResolved: true,
+                      comments: { nodes: [{ viewerDidAuthor: false }] },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      return JSON.stringify({ data: { repository: { b0: { nodes: [pr] } } } });
+    });
+    const access = new GithubPrAccess(execute);
+    const status = (await access.statusMany(repositoryId, ["feature"])).get(
+      "feature",
+    );
+    expect(status).toMatchObject({
+      mergeable: "conflicting",
+      failingChecks: ["test"],
+      failingRunIds: ["7"],
+      body: "Do not merge yet",
+      unresolvedThreads: 2,
+      unresolvedThreadsUntouched: 1,
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[1]?.[1]).toContain("n0=12");
+    // Nothing that changes the count moved: the follow-up is not repeated.
+    await access.statusMany(repositoryId, ["feature"]);
+    expect(execute).toHaveBeenCalledTimes(3);
+  });
+
+  it("a failing follow-up leaves unresolvedThreadsUntouched absent; no unresolved threads is 0 without a call", async () => {
+    const node = (threads: Array<{ isResolved: boolean }>) => ({
+      number: 5,
+      url: "u",
+      state: "OPEN",
+      isDraft: false,
+      headRefOid: "h",
+      reviewThreads: { nodes: threads },
+    });
+    const failing = new GithubPrAccess(async (_command, args) => {
+      if (args.some((arg) => arg.includes("pullRequest(number:"))) {
+        throw new Error("rate limited");
+      }
+      return JSON.stringify({
+        data: {
+          repository: { b0: { nodes: [node([{ isResolved: false }])] } },
+        },
+      });
+    });
+    const status = (await failing.statusMany(repositoryId, ["x"])).get("x");
+    expect(status?.unresolvedThreads).toBe(1);
+    expect(status).not.toHaveProperty("unresolvedThreadsUntouched");
+
+    const execute = vi.fn(async () =>
+      JSON.stringify({
+        data: { repository: { b0: { nodes: [node([{ isResolved: true }])] } } },
+      }),
+    );
+    const clean = (
+      await new GithubPrAccess(execute).statusMany(repositoryId, ["x"])
+    ).get("x");
+    expect(clean?.unresolvedThreadsUntouched).toBe(0);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 });

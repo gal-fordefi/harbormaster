@@ -32,10 +32,172 @@ export interface DefaultAutomationBlock {
   /** The automation id (the pre-rename rule id, kept). */
   id: string;
   scope: DefaultScope;
-  mover: DefaultMover;
+  /** Absent for automations no mover ever had (PR care): kept unless the legacy config turned every mover off. */
+  mover?: DefaultMover;
   /** Comment + list entry, indented two spaces, ending in a newline. */
   yaml: string;
 }
+
+/** The PR care automations' shared guard: an author task that is not held, on a PR that is not blocked. */
+const PR_CARE_GUARD = `task.pr != null && task.pr.role == "author" && !task.hold &&
+      facts.github.?blocked.orValue(false) != true`;
+
+/**
+ * PR care (docs/pr-ops-port/pr-care.md, ported from PR Ops): the `prcare`
+ * source says when a nudge is due (at most `maxAttemptsPerHead` per head
+ * commit and problem) and when it gave up; these message the task's agent
+ * and, past the cap, file an inbox item.
+ */
+const PR_CARE_BLOCKS: readonly DefaultAutomationBlock[] = [
+  {
+    id: "pr-care-fix-ci",
+    scope: "development",
+    yaml: `  # PR care: checks failed on the PR's head. Tell the agent which, and how
+  # to read their logs. Messages from automations wait for your approval
+  # in the inbox; a stopped agent is woken once approved.
+  - id: pr-care-fix-ci
+    label: Fix failing CI
+    on: prcare.pr.ciNudgedAtChanged
+    if: >-
+      event.data.to != null && ${PR_CARE_GUARD}
+    do:
+      - action: message
+        with:
+          mode: followUp
+          text: >-
+            CI is failing on your PR \${task.pr.url} (head \${facts.github.headSha}).
+            Failing checks: \${facts.github.?failingChecks.orValue([]).join(", ")}.
+            Read the failure logs first: \`gh run view <run id> --log-failed\`
+            (failing runs: \${facts.github.?failingRunIds.orValue([]).join(", ")};
+            \`gh pr checks \${task.pr.number}\` lists them all). Fix the cause with
+            the smallest safe change, run the repository's checks locally, then
+            commit and push as your task's instructions say. If the failure is
+            infrastructure, a missing secret or a flake you cannot fix safely,
+            stop and tell the user the root cause instead.
+            (Automated PR care nudge \${facts.prcare.ciAttempts} of \${facts.prcare.cap}.)
+`,
+  },
+  {
+    id: "pr-care-ci-back-to-work",
+    scope: "development",
+    yaml: `  # PR care: CI failing on a task that waits (In review, Approved, ...):
+  # back to In progress while the agent fixes it.
+  - id: pr-care-ci-back-to-work
+    label: CI failing
+    on: [prcare.pr.ciFailingChanged, prcare.pr.ciNudgedAtChanged]
+    if: >-
+      task.phase == "waiting" && task.stage != "deploying" &&
+      facts.prcare.?ciFailing.orValue(false) == true && ${PR_CARE_GUARD}
+    do:
+      - action: move
+        with: { to: in-progress }
+`,
+  },
+  {
+    id: "pr-care-ci-gave-up",
+    scope: "development",
+    yaml: `  # PR care: still failing after the allowed nudges on this head.
+  - id: pr-care-ci-gave-up
+    label: CI still failing
+    on: prcare.pr.ciGaveUpChanged
+    if: event.data.to == true && task != null
+    do:
+      - action: inbox
+        with:
+          title: 'CI still failing on \${task.title} after \${facts.prcare.ciAttempts} attempts'
+          body: 'Failing checks on \${task.pr.url}: \${facts.github.?failingChecks.orValue([]).join(", ")}. PR care stopped nudging the agent on this commit; it needs your eyes.'
+          buttons:
+            - { label: Open task, action: openTask }
+            - { label: Dismiss, action: dismiss }
+`,
+  },
+  {
+    id: "pr-care-resolve-conflicts",
+    scope: "development",
+    yaml: `  # PR care: the PR has merge conflicts with its base branch.
+  - id: pr-care-resolve-conflicts
+    label: Resolve conflicts
+    on: prcare.pr.conflictNudgedAtChanged
+    if: >-
+      event.data.to != null && ${PR_CARE_GUARD}
+    do:
+      - action: message
+        with:
+          mode: followUp
+          text: >-
+            Your PR \${task.pr.url} has merge conflicts with its base branch.
+            Fetch the base branch, merge it into this branch (or rebase, if your
+            task's instructions say so) and resolve the conflicts keeping both
+            sides' intent, run the repository's checks locally, then commit and
+            push. If the two intents genuinely conflict, abort the merge and ask
+            the user. (Automated PR care nudge \${facts.prcare.conflictAttempts} of \${facts.prcare.cap}.)
+`,
+  },
+  {
+    id: "pr-care-conflicts-gave-up",
+    scope: "development",
+    yaml: `  # PR care: still conflicting after the allowed nudges on this head.
+  - id: pr-care-conflicts-gave-up
+    label: Still conflicting
+    on: prcare.pr.conflictGaveUpChanged
+    if: event.data.to == true && task != null
+    do:
+      - action: inbox
+        with:
+          title: 'Merge conflicts on \${task.title} after \${facts.prcare.conflictAttempts} attempts'
+          body: 'PR care stopped nudging the agent about the conflicts on \${task.pr.url}; it needs your eyes.'
+          buttons:
+            - { label: Open task, action: openTask }
+            - { label: Dismiss, action: dismiss }
+`,
+  },
+  {
+    id: "pr-care-review-threads",
+    scope: "development",
+    yaml: `  # PR care: reviewers opened threads you have not answered. Threads you
+  # already replied to yourself are not counted and must not be touched.
+  - id: pr-care-review-threads
+    label: Address review threads
+    on: prcare.pr.threadsNudgedAtChanged
+    if: >-
+      event.data.to != null && ${PR_CARE_GUARD}
+    do:
+      - action: message
+        with:
+          mode: followUp
+          text: >-
+            Reviewers left \${facts.prcare.threadsUntouched} unresolved review
+            thread(s) on your PR \${task.pr.url} that nobody on your side has
+            answered. Read them (\`gh pr view \${task.pr.number} --comments\`, or
+            the reviewThreads of the PR through \`gh api graphql\`). Leave alone
+            every thread the user already replied to: never post over the user's
+            own conversation. For each other thread: fix what is valid with the
+            smallest safe change, run the checks, commit and push as your task's
+            instructions say, then reply on the thread with what you did (or why
+            the finding does not apply). Never resolve a human reviewer's thread
+            yourself; design or scope questions go to the user.
+            (Automated PR care nudge \${facts.prcare.threadsAttempts} of \${facts.prcare.cap}.)
+`,
+  },
+  {
+    id: "pr-care-threads-gave-up",
+    scope: "development",
+    yaml: `  # PR care: review threads still unanswered after the allowed nudges.
+  - id: pr-care-threads-gave-up
+    label: Threads still open
+    on: prcare.pr.threadsGaveUpChanged
+    if: event.data.to == true && task != null
+    do:
+      - action: inbox
+        with:
+          title: 'Review threads still open on \${task.title} after \${facts.prcare.threadsAttempts} attempts'
+          body: '\${facts.prcare.threadsUntouched} unanswered review thread(s) on \${task.pr.url}. PR care stopped nudging the agent on this commit; it needs your eyes.'
+          buttons:
+            - { label: Open task, action: openTask }
+            - { label: Dismiss, action: dismiss }
+`,
+  },
+];
 
 const COMMON_HEADER = `# Docs: docs/automations.md. Schema: packages/core/schemas/automations.schema.json
 # Language reference (for you and your agents): AGENTS.md in this folder.
@@ -109,7 +271,8 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     scope: "development",
     mover: "github-review",
     yaml: `  # A requested or submitted review moves In progress tasks into In review
-  # (unless that review asked for changes on the current head).
+  # (unless that review asked for changes on the current head, or PR care
+  # sent the task back to fix failing CI).
   - id: review-requested-enter-review
     label: Review requested
     on: [github.pr.*, harbormaster.task.*]
@@ -119,6 +282,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
       facts.github.state != "merged" && facts.github.state != "draft" &&
       !(facts.github.reviewDecision == "changes_requested" && facts.github.changesRequestedOnHead != false) &&
       facts.github.humanFeedbackOnHead != true &&
+      facts.prcare.?ciFailing.orValue(false) != true &&
       (facts.github.reviewRequested == true || facts.github.reviewSubmitted == true)
     do:
       - action: move
@@ -129,7 +293,8 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
     id: "pr-approved",
     scope: "development",
     mover: "github-review",
-    yaml: `  # The PR was approved: the task is Approved until it is merged.
+    yaml: `  # The PR was approved: the task is Approved until it is merged (not
+  # while PR care has it fixing failing CI).
   - id: pr-approved
     label: PR approved
     on: [github.pr.*, harbormaster.task.*]
@@ -138,6 +303,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
       task.pr != null && task.pr.role == "author" &&
       "state" in facts.github &&
       facts.github.state != "merged" && facts.github.state != "draft" &&
+      facts.prcare.?ciFailing.orValue(false) != true &&
       facts.github.reviewDecision == "approved"
     do:
       - action: move
@@ -202,6 +368,7 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
         with: { to: done }
 `,
   },
+  ...PR_CARE_BLOCKS,
   {
     id: "reviewer-author-activity",
     scope: "review",
@@ -323,7 +490,7 @@ const TYPE_HEADERS: Readonly<Record<string, string>> = {
 
 /** Options for assembling a shipped file. */
 export interface DefaultFileOptions {
-  /** Retired movers whose automations are kept (default: all; `[]` = none). */
+  /** Retired movers whose automations are kept (default: all; `[]` = none, mover-less automations included). */
   movers?: readonly DefaultMover[];
   /** Automation ids to leave out (ids the user deleted or edited before the migration). */
   exclude?: ReadonlySet<string>;
@@ -336,7 +503,10 @@ function selectBlocks(
   return AUTOMATION_BLOCKS.filter(
     (block) =>
       block.scope === scope &&
-      (!options.movers || options.movers.includes(block.mover)) &&
+      (!options.movers ||
+        (block.mover
+          ? options.movers.includes(block.mover)
+          : options.movers.length > 0)) &&
       !options.exclude?.has(block.id),
   );
 }

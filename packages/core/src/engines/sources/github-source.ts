@@ -20,6 +20,7 @@ import {
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
 } from "../../contracts/settings.js";
 import { taskSubject } from "../automations/snapshot-diff.js";
+import { blockerLines, DEFAULT_BLOCKER_PATTERNS } from "../pr-care.js";
 
 export const GITHUB_SOURCE_ID = "github";
 
@@ -56,6 +57,14 @@ export const githubSource: Source = {
         default: DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
         description: "Minimum time between review-request/mention searches.",
       },
+      blockerPatterns: {
+        type: "array",
+        items: { type: "string" },
+        title: "Blocker patterns",
+        default: [...DEFAULT_BLOCKER_PATTERNS],
+        description:
+          "Case-insensitive regular expressions; a PR whose title or a body line matches one is `blocked` (PR care never touches it).",
+      },
     },
   },
   async snapshot(ctx) {
@@ -78,7 +87,7 @@ export const githubSource: Source = {
       snapshots.push({
         subject,
         entity: "pr",
-        facts: pullRequestFacts(observed.status),
+        facts: pullRequestFacts(observed.status, blockerPatterns(ctx)),
       });
     }
     snapshots.push(...(await unboundSnapshots(ctx)));
@@ -86,10 +95,24 @@ export const githubSource: Source = {
   },
 };
 
+/** `settings.blockerPatterns` when it is a list of strings, else PR Ops' defaults. */
+function blockerPatterns(ctx: SourceContext): readonly string[] {
+  const configured = ctx.settings.blockerPatterns;
+  return Array.isArray(configured) &&
+    configured.every((pattern) => typeof pattern === "string")
+    ? configured
+    : DEFAULT_BLOCKER_PATTERNS;
+}
+
 /** The diffable facts of one PR (absent values are `null`, never missing). */
 export function pullRequestFacts(
   status: SourcePullRequestFacts,
+  patterns: readonly string[] = DEFAULT_BLOCKER_PATTERNS,
 ): Record<string, unknown> {
+  const blockers =
+    status.title !== undefined || status.body !== undefined
+      ? blockerLines(status.title, status.body, patterns)
+      : undefined;
   const state =
     status.state === "MERGED"
       ? "merged"
@@ -121,6 +144,12 @@ export function pullRequestFacts(
     lastReviewerActivityAt: status.lastReviewerActivityAt ?? null,
     author: status.author ?? null,
     viewerIsAuthor: status.viewerIsAuthor ?? null,
+    // PR care (docs/pr-ops-port/pr-care.md).
+    mergeable: status.mergeable ?? null,
+    failingChecks: status.failingChecks ?? null,
+    failingRunIds: status.failingRunIds ?? null,
+    unresolvedThreadsUntouched: status.unresolvedThreadsUntouched ?? null,
+    blocked: blockers ? blockers.length > 0 : null,
   };
 }
 

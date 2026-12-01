@@ -50,6 +50,10 @@ interface GhPr {
     unresolvedThreads?: number;
     lastAuthorActivityAt?: string;
     lastReviewerActivityAt?: string;
+    mergeable?: NonNullable<PullRequestStatus["mergeable"]>;
+    failingChecks?: string[];
+    failingRunIds?: string[];
+    body?: string;
   };
 }
 
@@ -64,11 +68,33 @@ interface GqlPr extends Omit<GhPr, "reviewRequests" | "reviews" | "derived"> {
     nodes?: Array<{
       commit?: {
         committedDate?: string;
-        statusCheckRollup?: { state?: string } | null;
+        statusCheckRollup?: {
+          state?: string;
+          contexts?: { nodes?: Array<GqlCheckContext | null> | null } | null;
+        } | null;
       } | null;
     }> | null;
   } | null;
   comments?: { nodes?: GhComment[] | null } | null;
+  mergeable?: string;
+  body?: string;
+}
+
+/** One `statusCheckRollup.contexts` node: a check run or a commit status. */
+export interface GqlCheckContext {
+  __typename?: string;
+  /** CheckRun */
+  name?: string;
+  conclusion?: string | null;
+  status?: string;
+  detailsUrl?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  /** StatusContext */
+  context?: string;
+  state?: string;
+  targetUrl?: string | null;
+  createdAt?: string | null;
 }
 
 export type Execute = (
@@ -93,14 +119,24 @@ const STATUS_BATCH_SIZE = 20;
  */
 export const STATUS_LOOKUP_TIMEOUT_MS = 20_000;
 
+/** The head commit's individual checks (PR care: which ones fail, and their Actions runs). */
+const CHECK_CONTEXTS_FIELDS =
+  "contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion status detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } }";
+
+/** Review threads with whether the viewer commented in each (the untouched-threads follow-up). */
+const THREAD_PARTICIPATION_FIELDS =
+  "reviewThreads(first: 100) { nodes { isResolved comments(first: 50) { nodes { viewerDidAuthor } } } }";
+
 /** The PR fields `find` asks `gh pr list --json` for, as a GraphQL selection (same order). */
 const PR_GRAPHQL_FIELDS = `number url state isDraft author { login } reviewDecision
 reviewRequests { totalCount }
 reviews(last: 100) { nodes { state commit { oid } author { login } authorAssociation submittedAt } }
 headRefOid mergeCommit { oid } baseRefName headRefName mergedAt closed viewerDidAuthor
 reviewThreads(first: 100) { nodes { isResolved } }
-commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
-comments(last: 50) { nodes { author { login } authorAssociation createdAt } }`;
+commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state ${CHECK_CONTEXTS_FIELDS} } } } }
+comments(last: 50) { nodes { author { login } authorAssociation createdAt } }
+mergeable
+body`;
 
 /** Entries kept per memo cache: far above one refresh's working set (one per deploy-stage SHA pair). */
 const MEMO_CAPACITY = 200;
@@ -113,6 +149,8 @@ export class GithubPrAccess implements PullRequestAccess {
   private readonly commitLogs = new LruMap<string, CommitLogEntry[]>(
     MEMO_CAPACITY,
   );
+  /** Untouched review threads per PR, keyed by what changes them (see `untouchedKey`). */
+  private readonly untouchedThreads = new LruMap<string, number>(MEMO_CAPACITY);
 
   constructor(
     private readonly execute: Execute = (command, args, cwd, options) =>
@@ -401,7 +439,112 @@ export class GithubPrAccess implements PullRequestAccess {
         });
       });
     }
+    await this.fillUntouchedThreads(repositoryId, statuses);
     return statuses;
+  }
+
+  /**
+   * `unresolvedThreadsUntouched` for the open PRs among `statuses`: one
+   * extra batched query for those with unresolved threads (thread comments
+   * cost GitHub a request per thread, too much for every tick), memoized
+   * per PR until its thread count, head or author/reviewer activity
+   * changes. Best effort: a failed lookup leaves the fact absent.
+   */
+  private async fillUntouchedThreads(
+    repositoryId: string,
+    statuses: Map<string, PullRequestStatus | undefined>,
+  ): Promise<void> {
+    const wanted = new Map<number, PullRequestStatus[]>();
+    for (const status of statuses.values()) {
+      if (status?.state !== "OPEN" || status.unresolvedThreads === undefined) {
+        continue;
+      }
+      if (status.unresolvedThreads === 0) {
+        status.unresolvedThreadsUntouched = 0;
+        continue;
+      }
+      const cached = this.untouchedThreads.get(
+        untouchedKey(repositoryId, status),
+      );
+      if (cached !== undefined) {
+        status.unresolvedThreadsUntouched = cached;
+        continue;
+      }
+      wanted.set(status.number, [...(wanted.get(status.number) ?? []), status]);
+    }
+    const numbers = [...wanted.keys()];
+    if (numbers.length === 0) return;
+    const { owner, name } = this.ownerAndName(repositoryId);
+    for (let start = 0; start < numbers.length; start += STATUS_BATCH_SIZE) {
+      const chunk = numbers.slice(start, start + STATUS_BATCH_SIZE);
+      const query = [
+        `query($owner: String!, $name: String!, ${chunk.map((_, index) => `$n${index}: Int!`).join(", ")}) {`,
+        "  repository(owner: $owner, name: $name) {",
+        ...chunk.map(
+          (_, index) =>
+            `    p${index}: pullRequest(number: $n${index}) { ${THREAD_PARTICIPATION_FIELDS} }`,
+        ),
+        "  }",
+        "}",
+      ].join("\n");
+      let repository:
+        | Record<
+            string,
+            {
+              reviewThreads?: {
+                nodes?: Array<{
+                  isResolved?: boolean;
+                  comments?: {
+                    nodes?: Array<{ viewerDidAuthor?: boolean } | null> | null;
+                  } | null;
+                } | null> | null;
+              } | null;
+            } | null
+          >
+        | undefined;
+      try {
+        const output = await this.execute(
+          "gh",
+          [
+            "api",
+            "graphql",
+            "-f",
+            `query=${query}`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+            ...chunk.flatMap((number, index) => ["-F", `n${index}=${number}`]),
+            ...this.hostnameArgs(repositoryId),
+          ],
+          undefined,
+          { timeoutMs: STATUS_LOOKUP_TIMEOUT_MS },
+        );
+        repository = (
+          JSON.parse(output) as { data?: { repository?: typeof repository } }
+        ).data?.repository;
+      } catch {
+        return;
+      }
+      chunk.forEach((number, index) => {
+        const threads = repository?.[`p${index}`]?.reviewThreads?.nodes;
+        if (!Array.isArray(threads)) return;
+        const untouched = threads.filter(
+          (thread) =>
+            thread?.isResolved === false &&
+            !(thread.comments?.nodes ?? []).some(
+              (comment) => comment?.viewerDidAuthor === true,
+            ),
+        ).length;
+        for (const status of wanted.get(number) ?? []) {
+          status.unresolvedThreadsUntouched = untouched;
+          this.untouchedThreads.set(
+            untouchedKey(repositoryId, status),
+            untouched,
+          );
+        }
+      });
+    }
   }
 
   async view(
@@ -531,6 +674,13 @@ export class GithubPrAccess implements PullRequestAccess {
     const lastAuthorActivityAt = latest(authorTimes);
     const lastReviewerActivityAt = latest(reviewerTimes);
     const rollup = head?.statusCheckRollup?.state;
+    // No rollup at all: the head has no checks, so none fail.
+    const failing = head?.statusCheckRollup?.contexts?.nodes
+      ? summarizeFailingChecks(head.statusCheckRollup.contexts.nodes)
+      : head && !head.statusCheckRollup
+        ? { names: [], runIds: [] }
+        : undefined;
+    const mergeable = node.mergeable?.toLowerCase();
     return this.toStatus(
       repositoryId,
       {
@@ -547,6 +697,15 @@ export class GithubPrAccess implements PullRequestAccess {
             : {}),
           ...(lastAuthorActivityAt ? { lastAuthorActivityAt } : {}),
           ...(lastReviewerActivityAt ? { lastReviewerActivityAt } : {}),
+          ...(mergeable === "mergeable" ||
+          mergeable === "conflicting" ||
+          mergeable === "unknown"
+            ? { mergeable }
+            : {}),
+          ...(failing
+            ? { failingChecks: failing.names, failingRunIds: failing.runIds }
+            : {}),
+          ...(typeof node.body === "string" ? { body: node.body } : {}),
         },
       },
       reviewRequests?.totalCount ?? 0,
@@ -700,6 +859,85 @@ function currentHeadHumanFeedback(pr: GhPr): boolean | undefined {
 function isAuthorReview(pr: GhPr, review: GhReview): boolean {
   const authorLogin = pr.author?.login;
   return Boolean(authorLogin) && review.author?.login === authorLogin;
+}
+
+/** A reply (by anyone) shows as author or reviewer activity; the head and thread count cover pushes and new or resolved threads. */
+function untouchedKey(repositoryId: string, status: PullRequestStatus): string {
+  return [
+    repositoryId,
+    status.number,
+    status.unresolvedThreads,
+    status.headRefOid,
+    status.lastAuthorActivityAt,
+    status.lastReviewerActivityAt,
+  ].join("\u0000");
+}
+
+/** Check-run conclusions and status states PR Ops counts as failing. */
+const FAILING_CHECK_STATES = new Set([
+  "FAILURE",
+  "ERROR",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+  "CANCELLED",
+]);
+
+/**
+ * The failing checks of a head commit's rollup (PR Ops'
+ * `dedupe_status_checks` + `ci_failed`): one entry per check name, the
+ * newest run winning (a re-run that passed clears an earlier failure), and
+ * unexpanded matrix placeholders (`${{ matrix.x }}`) that were cancelled
+ * dropped. Names sorted; the GitHub Actions run ids parsed from the
+ * failing checks' URLs, deduplicated and sorted.
+ */
+export function summarizeFailingChecks(
+  contexts: ReadonlyArray<GqlCheckContext | null>,
+): { names: string[]; runIds: string[] } {
+  const newest = new Map<
+    string,
+    { failing: boolean; runId?: string; at: string }
+  >();
+  for (const context of contexts) {
+    if (!context) continue;
+    const isStatus = context.__typename === "StatusContext";
+    const name = (isStatus ? context.context : context.name) ?? "";
+    if (!name) continue;
+    const verdict = (
+      isStatus ? (context.state ?? "") : (context.conclusion ?? "")
+    ).toUpperCase();
+    if (verdict === "CANCELLED" && name.includes("${{")) continue;
+    const url = (isStatus ? context.targetUrl : context.detailsUrl) ?? "";
+    const runId = /\/actions\/runs\/(\d+)/.exec(url)?.[1];
+    const at =
+      (isStatus
+        ? context.createdAt
+        : (context.completedAt ?? context.startedAt)) ?? "";
+    const entry = {
+      failing: FAILING_CHECK_STATES.has(verdict),
+      ...(runId ? { runId } : {}),
+      at,
+    };
+    const previous = newest.get(name);
+    if (!previous || isNewerCheck(entry, previous)) newest.set(name, entry);
+  }
+  const failing = [...newest].filter(([, entry]) => entry.failing);
+  return {
+    names: failing.map(([name]) => name).sort(),
+    runIds: [
+      ...new Set(failing.flatMap(([, entry]) => entry.runId ?? [])),
+    ].sort((a, b) => Number(a) - Number(b)),
+  };
+}
+
+function isNewerCheck(
+  candidate: { runId?: string; at: string },
+  current: { runId?: string; at: string },
+): boolean {
+  if (candidate.runId && current.runId && candidate.runId !== current.runId) {
+    return Number(candidate.runId) > Number(current.runId);
+  }
+  return candidate.at >= current.at;
 }
 
 /** The newest of some ISO timestamps (undefined entries ignored). */

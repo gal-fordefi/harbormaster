@@ -86,6 +86,13 @@ describe("planning the migration", () => {
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
       "deploy-land",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
     ]);
     expect(ids(byVariant(["github-review"])["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -139,6 +146,13 @@ describe("planning the migration", () => {
       "pr-approved",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
     ]);
     expect(ids(files["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -249,9 +263,16 @@ describe("planning the migration", () => {
     expect(note.title).toBe("1 rule couldn't be translated and is off");
     expect(note.body).toContain("Odd");
     expect(note.body).toContain("automations/untranslated.yaml");
-    // The user had no defaults: the type files get all of theirs back (they were "deleted").
+    // The user had no defaults: the type files get none of theirs back (they were "deleted"), only the automations rules never had.
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
     ]);
   });
 

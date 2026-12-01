@@ -131,6 +131,8 @@ export interface AutomationTaskView {
   createdAt: string;
   /** ISO time the task last changed phase (was `stateChangedAt`). */
   phaseChangedAt: string;
+  /** The user put the task on hold (`setTaskHold`): PR care leaves it alone. */
+  hold: boolean;
 }
 
 /** I/O a built-in or addon source may use; core wires these to its access layer. */
@@ -195,6 +197,12 @@ export interface SourcePullRequestFacts {
   unresolvedThreads?: number;
   lastAuthorActivityAt?: string;
   lastReviewerActivityAt?: string;
+  title?: string;
+  body?: string;
+  mergeable?: "mergeable" | "conflicting" | "unknown";
+  failingChecks?: string[];
+  failingRunIds?: string[];
+  unresolvedThreadsUntouched?: number;
 }
 
 /** One PR from a GitHub search (unbound github facts). */
@@ -225,6 +233,16 @@ export interface SourceContext {
   services: SourceServices;
   /** Report a problem observing something (surfaces as a refresh warning). */
   warn(message: string): void;
+  /**
+   * Another source's facts for `subject` as it reported them this tick;
+   * `undefined` when that source has not polled yet this tick (built-ins
+   * run in `builtinSources` order), is off, or does not know the subject.
+   * Absent in hand-built contexts.
+   */
+  factsOf?(
+    sourceId: string,
+    subject: string,
+  ): Record<string, unknown> | undefined;
 }
 
 /**

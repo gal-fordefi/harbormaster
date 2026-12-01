@@ -189,6 +189,23 @@ describe("createCore", () => {
     expect(updated.phase).toBe("backlog");
   });
 
+  it("setTaskHold puts a task on hold (persisted, seen by automations as task.hold) and releases it", async () => {
+    const task = await core.commands.createTask({
+      title: "Held",
+      initialPrompt: "Held",
+    });
+    const held = await core.commands.setTaskHold(task.id, true);
+    expect(held.hold).toBe(true);
+    expect((await core.commands.getTask(task.id))?.hold).toBe(true);
+    // Same value again: a no-op.
+    expect(await core.commands.setTaskHold(task.id, true)).toEqual(held);
+    const released = await core.commands.setTaskHold(task.id, false);
+    expect("hold" in released).toBe(false);
+    await expect(core.commands.setTaskHold("missing", true)).rejects.toThrow(
+      /Task not found/,
+    );
+  });
+
   it("setTaskParent nests an existing task, un-nests it, and refuses cycles and too-deep trees", async () => {
     const make = (title: string) =>
       core.commands.createTask({ title, initialPrompt: title });

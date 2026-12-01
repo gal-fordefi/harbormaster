@@ -315,6 +315,11 @@ export interface Task {
    * load unchanged.
    */
   imported?: TaskImportInfo;
+  /**
+   * On hold (PR Ops' "Hold", `CoreCommands.setTaskHold`): the PR care
+   * automations leave the task alone (no nudges, no moves). Absent = off.
+   */
+  hold?: boolean;
 }
 
 /**

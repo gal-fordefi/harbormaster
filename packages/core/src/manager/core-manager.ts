@@ -310,6 +310,7 @@ import {
 } from "./automations-runtime.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
+import { setTaskHold } from "./pr-care-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
@@ -3143,6 +3144,17 @@ export class CoreManager implements CoreCommands {
     await this.deps.tasks.replaceTask(next);
     await this.publishTaskChange(next);
     return next;
+  }
+
+  async setTaskHold(taskId: string, hold: boolean): Promise<Task> {
+    const task = await setTaskHold(
+      this.deps.tasks,
+      taskId,
+      hold,
+      this.deps.clock.now(),
+    );
+    await this.publishTaskChange(task);
+    return task;
   }
 
   async listDescendants(taskId: string): Promise<Task[]> {

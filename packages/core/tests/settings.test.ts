@@ -285,9 +285,14 @@ describe("source settings (S10)", () => {
   it("the github settings description matches the defaults the source applies", () => {
     const properties = githubSource.settingsSchema?.properties as Record<
       string,
-      { default?: unknown }
+      { default?: unknown; type?: string }
     >;
-    for (const name of Object.keys(properties)) {
+    // List settings (blockerPatterns) have no Settings-page control: config only.
+    const scalar = Object.keys(properties).filter(
+      (name) => properties[name]?.type !== "array",
+    );
+    expect(scalar.length).toBeGreaterThan(0);
+    for (const name of scalar) {
       const setting = SETTINGS_DESCRIPTION.find(
         (entry) => entry.key === `sources.github.settings.${name}`,
       );
@@ -593,6 +598,7 @@ describe("settings commands and change reactions", () => {
       "harbormaster",
       "github",
       "version-endpoint",
+      "prcare",
       "pinger",
     ]);
     expect(settings.sources.find((source) => source.id === "github")).toEqual(

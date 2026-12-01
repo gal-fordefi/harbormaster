@@ -259,6 +259,8 @@ export class AutomationsRuntime {
     // 1. Sources → events (snapshot diffs + pushed events).
     const events: CloudEvent[] = [];
     const states = new Map<string, SourceState>();
+    // What each source polled this tick, for later sources (`factsOf`).
+    const polled = new Map<string, SourceState["subjects"]>();
     for (const source of sources.all) {
       const state = await this.deps.state.read(source.id);
       states.set(source.id, state);
@@ -281,6 +283,7 @@ export class AutomationsRuntime {
         },
         services,
         warn: (message) => sourceFailures.push(message),
+        factsOf: (sourceId, subject) => polled.get(sourceId)?.[subject]?.facts,
       };
       this.ensureSubscribed(source, context, warnings);
       const nextState: SourceState = { ...state };
@@ -302,6 +305,7 @@ export class AutomationsRuntime {
           );
           events.push(...diff.events);
           nextState.subjects = diff.subjects;
+          polled.set(source.id, diff.subjects);
           nextState.polledAt = time;
           dirty = true;
         }

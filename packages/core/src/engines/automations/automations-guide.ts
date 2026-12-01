@@ -13,6 +13,7 @@ import type {
   MessageActionInput,
   StageMoveActionInput,
 } from "../../contracts/automations.js";
+import { prCareSettings, stepPrCare } from "../pr-care.js";
 import { pullRequestFacts } from "../sources/github-source.js";
 import { AUTOMATIONS_SCHEMA } from "./automations-schema.js";
 
@@ -45,6 +46,7 @@ const TASK_FIELDS: Record<keyof AutomationTaskView, string> = {
   parentTaskId: "parent task id or `null`",
   createdAt: "ISO time",
   phaseChangedAt: "ISO time the task last changed phase",
+  hold: "`true` while the user has the task on hold (`harbormaster hold <task>`): leave it alone",
 };
 
 const MOVE_FIELDS: Record<keyof StageMoveActionInput, string> = {
@@ -130,6 +132,26 @@ function githubFactNames(): string[] {
       reviewRequested: false,
       reviewSubmitted: false,
     }),
+  );
+}
+
+/** The prcare source's per-task fact names (`facts.prcare.*`). */
+function prCareFactNames(): string[] {
+  return Object.keys(
+    stepPrCare(
+      undefined,
+      {
+        eligible: false,
+        headSha: null,
+        failingChecks: [],
+        checks: null,
+        mergeable: null,
+        untouchedThreads: 0,
+        agent: null,
+      },
+      prCareSettings({}),
+      new Date(0),
+    ).facts,
   );
 }
 
@@ -317,6 +339,13 @@ Built-in sources and entities:
   \`harbormaster.task.worktree.dirtyChanged\` (uncommitted changes in an In progress
   task's worktree), e.g. "agent idle + dirty worktree → \`message\`
   \`/plannotator-review\`" (no such automation ships).
+- \`prcare.pr.*\`: PR care (keeps open author PRs moving): per task and head
+  commit, whether the agent is due a nudge about failing CI, a merge conflict
+  or unanswered review threads. \`prcare.pr.<kind>NudgedAtChanged\` (\`ci\`,
+  \`conflict\`, \`threads\`; \`event.data.to\` is \`null\` when a new head resets it)
+  means "nudge now"; \`prcare.pr.<kind>GaveUpChanged\` to \`true\` means the cap
+  (\`sources.prcare.settings.maxAttemptsPerHead\`) was reached and it is the
+  user's turn. Held tasks, blocked PRs and reviewer tasks are never due.
 
 ### \`if\`: a CEL condition
 
@@ -335,7 +364,12 @@ ${taskFields}
     .map((name) => `\`${name}\``)
     .join(
       ", ",
-    )}. \`state\` is \`"open"\` | \`"draft"\` | \`"merged"\` | \`"closed"\`; \`reviewDecision\` is lower-case (\`"approved"\`, \`"changes_requested"\`, \`"review_required"\`) or \`null\`.
+    )}. \`state\` is \`"open"\` | \`"draft"\` | \`"merged"\` | \`"closed"\`; \`reviewDecision\` is lower-case (\`"approved"\`, \`"changes_requested"\`, \`"review_required"\`) or \`null\`; \`mergeable\` is \`"mergeable"\` | \`"conflicting"\` | \`"unknown"\`; \`failingChecks\` (sorted names) and \`failingRunIds\` (GitHub Actions runs, for \`gh run view <id> --log-failed\`) are lists (join them with \`.join(", ")\`); \`unresolvedThreadsUntouched\` counts unresolved review threads you have not commented in; \`blocked\` is \`true\` when the title or a body line matches \`sources.github.settings.blockerPatterns\` ("Blocked on", "Do not merge", "Draft until").
+  - \`facts.prcare\`: ${prCareFactNames()
+    .map((name) => `\`${name}\``)
+    .join(
+      ", ",
+    )}. \`eligible\` (an open author PR on a started task, not held, not blocked), \`cap\` (the nudges allowed per head), \`ciFailing\` / \`conflicting\` / \`threadsUntouched\` (the problem holds now), and per kind \`<kind>Attempts\` (nudges on this head), \`<kind>NudgedAt\`, \`<kind>GaveUp\`.
   - \`facts["version-endpoint"]\`: \`stageId\` (the deploy environment the task waits
     at), \`satisfiedStageId\`, \`next\` (environment to enter next or \`null\`), \`land\`
     (deployed past the last environment). Use brackets: the id has a dash.
