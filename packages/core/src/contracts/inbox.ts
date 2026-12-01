@@ -6,6 +6,7 @@
 // stored. Plain types; storage in access/json-inbox-access.ts.
 
 import type { UndoImportResult } from "./import.js";
+import type { SlackPostResult } from "./slack.js";
 
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
 export interface InboxButton {
@@ -18,7 +19,10 @@ export interface InboxButton {
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
    * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
-   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
+   * `slackSend`: posts the Slack draft in `with` (`SlackSendButtonInput`) and resolves the
+   * item (the post comes back as `slackPost`); a failed post rejects and leaves the item
+   * open with the error in its body.
    */
   action:
     | "openTask"
@@ -27,7 +31,8 @@ export interface InboxButton {
     | "snooze"
     | "showBoard"
     | "undoImport"
-    | "openAutomations";
+    | "openAutomations"
+    | "slackSend";
   with?: Record<string, unknown>;
 }
 
@@ -109,6 +114,8 @@ export interface ResolveInboxItemResult {
   taskIds?: string[];
   /** `undoImport`: what the undo removed and kept. */
   undo?: UndoImportResult;
+  /** `slackSend`: the posted Slack message. */
+  slackPost?: SlackPostResult;
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

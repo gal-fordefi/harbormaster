@@ -81,7 +81,9 @@ export const slackSource: Source = {
       if (cursor.errors) ctx.setCursor({ ...cursor, errors: undefined });
       return [];
     }
-    const previous = new Map(ctx.previous.map((entry) => [entry.subject, entry]));
+    const previous = new Map(
+      ctx.previous.map((entry) => [entry.subject, entry]),
+    );
     const keep = (subject: string): Snapshot[] => {
       const known = previous.get(subject);
       return known ? [{ ...known, stale: true }] : [];
@@ -105,7 +107,11 @@ export const slackSource: Source = {
           `Slack is not connected: ${watched.length} task${watched.length === 1 ? " waits" : "s wait"} on a Slack thread. Store a Slack user token in the keychain (security add-generic-password -s harbormaster-slack -a "$USER" -w) to follow replies.`,
         );
       }
-      ctx.setCursor({ ...cursor, noTokenWarned: true, lastPollAt: now.toISOString() });
+      ctx.setCursor({
+        ...cursor,
+        noTokenWarned: true,
+        lastPollAt: now.toISOString(),
+      });
       return keepAll();
     }
 
@@ -163,7 +169,9 @@ interface WatchedThread {
 }
 
 /** Non-done tasks with a Slack thread: the stage's `permalink` input, else a permalink in the title. */
-export function watchedThreads(ctx: Pick<SourceContext, "tasks">): WatchedThread[] {
+export function watchedThreads(
+  ctx: Pick<SourceContext, "tasks">,
+): WatchedThread[] {
   const watched: WatchedThread[] = [];
   for (const task of ctx.tasks) {
     if (task.phase === "done") continue;
@@ -183,7 +191,9 @@ export function threadFacts(
   thread: SlackThreadReplies,
   viewerUserId: string,
 ): Record<string, unknown> {
-  const replies = thread.messages.filter((message) => message.ts !== link.threadTs);
+  const replies = thread.messages.filter(
+    (message) => message.ts !== link.threadTs,
+  );
   const latest = replies.at(-1);
   return {
     permalink: link.url,

@@ -23,7 +23,8 @@ export type CoreLogScope =
   | "launch"
   | "usage"
   | "config"
-  | "import";
+  | "import"
+  | "slack";
 
 /** The closed set of timed operation names (one completion line each). */
 export type CoreOperation =
