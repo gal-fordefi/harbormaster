@@ -576,6 +576,17 @@ export interface CoreCommands extends StageCommandsContract {
    * untouched (`baseBranch: "parent"` is a launch-time choice).
    */
   setTaskParent(taskId: string, parentTaskId: string | null): Promise<Task>;
+  /**
+   * Override where the task's deployment ends (`Task.targetEnvironment`,
+   * docs/pr-ops-port/target-env.md): an environment id or alias of its
+   * repository's pipeline, `production` / `pre` / `staging`, or `none` (no
+   * deployment after merge); `null` clears the override (back to the PR's
+   * `target-env:` tag). Rejects a target that names no environment.
+   */
+  setTaskTargetEnvironment(
+    taskId: string,
+    target: string | null,
+  ): Promise<Task>;
   /** Current effective launch settings (`GlobalConfig.launch`, defaulted), for a frontend to show/enforce the concurrency cap without touching config files. */
   getLaunchSettings(repositoryId?: string): Promise<LaunchSettings>;
   /**

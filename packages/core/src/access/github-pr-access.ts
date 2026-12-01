@@ -42,6 +42,8 @@ interface GhPr {
   headRefName?: string;
   mergedAt?: string | null;
   closed?: boolean;
+  body?: string | null;
+  labels?: Array<{ name?: string }> | null;
   /** GraphQL only (gh's `--json` has no equivalent). */
   viewerDidAuthor?: boolean;
   /** Derived from GraphQL connections (see `fromGraphql`). */
@@ -54,9 +56,11 @@ interface GhPr {
 }
 
 /** A PR node from the batched GraphQL lookup (connections instead of gh's flattened lists). */
-interface GqlPr extends Omit<GhPr, "reviewRequests" | "reviews" | "derived"> {
+interface GqlPr
+  extends Omit<GhPr, "reviewRequests" | "reviews" | "labels" | "derived"> {
   /** Asked for by `view` only. */
   title?: string;
+  labels?: { nodes?: Array<{ name?: string }> | null } | null;
   reviewRequests?: { totalCount?: number } | null;
   reviews?: { nodes?: GhReview[] | null } | null;
   reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> | null } | null;
@@ -100,7 +104,8 @@ reviews(last: 100) { nodes { state commit { oid } author { login } authorAssocia
 headRefOid mergeCommit { oid } baseRefName headRefName mergedAt closed viewerDidAuthor
 reviewThreads(first: 100) { nodes { isResolved } }
 commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
-comments(last: 50) { nodes { author { login } authorAssociation createdAt } }`;
+comments(last: 50) { nodes { author { login } authorAssociation createdAt } }
+body labels(first: 20) { nodes { name } }`;
 
 /** Entries kept per memo cache: far above one refresh's working set (one per deploy-stage SHA pair). */
 const MEMO_CAPACITY = 200;
@@ -320,7 +325,7 @@ export class GithubPrAccess implements PullRequestAccess {
       "--repo",
       this.ghRepo(repositoryId),
       "--json",
-      "number,url,state,isDraft,author,reviewDecision,reviewRequests,reviews,headRefOid,mergeCommit,baseRefName,headRefName,mergedAt,closed",
+      "number,url,state,isDraft,author,reviewDecision,reviewRequests,reviews,headRefOid,mergeCommit,baseRefName,headRefName,mergedAt,closed,body,labels",
     ]);
     const parsed: unknown = JSON.parse(output);
     const pr = (parsed as GhPr[])[0];
@@ -504,6 +509,7 @@ export class GithubPrAccess implements PullRequestAccess {
       reviewThreads,
       commits,
       comments,
+      labels,
       ...fields
     } = node;
     const reviewList = reviews?.nodes ?? [];
@@ -536,6 +542,7 @@ export class GithubPrAccess implements PullRequestAccess {
       {
         ...fields,
         reviews: reviewList,
+        ...(labels?.nodes ? { labels: labels.nodes } : {}),
         derived: {
           ...(head ? { checks: rollup ? rollup.toLowerCase() : "none" } : {}),
           ...(reviewThreads?.nodes
@@ -591,6 +598,14 @@ export class GithubPrAccess implements PullRequestAccess {
       ...(pr.author?.login ? { author: pr.author.login } : {}),
       ...(typeof pr.viewerDidAuthor === "boolean"
         ? { viewerIsAuthor: pr.viewerDidAuthor }
+        : {}),
+      ...(pr.body ? { body: pr.body } : {}),
+      ...(pr.labels
+        ? {
+            labels: pr.labels.flatMap((label) =>
+              label.name ? [label.name] : [],
+            ),
+          }
         : {}),
       ...(pr.derived ?? {}),
     };

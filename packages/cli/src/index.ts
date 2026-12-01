@@ -24,6 +24,7 @@
 //   harbormaster doctor [--all-remotes] [--json]
 //   harbormaster open-url <url> [--source plannotator|browser]
 //   harbormaster review [--local|--pr] [--task <id>]
+//   harbormaster target-env [<env> | --clear] [--task <id>] [--json]
 //
 // The inbox / events / automations / addons / usage verbs are the core's user operations
 // (`OPS_CATALOG`, tools/ops.ts) over the same socket, never hand-rolled here.
@@ -190,6 +191,8 @@ function usage(): string {
     "                                            Remotes: only repositories with an active task (max 5), or all with --all-remotes",
     "  open-url <url> [--source plannotator|browser]  Show a loopback URL in this task's tab (exit 1 otherwise)",
     "  review [--local|--pr] [--task <id>]       Start a Plannotator review in the task's session (default: its PR, else local)",
+    "  target-env [<env> | --clear] [--task <id>] [--json]  Show, set or clear where the task's deployment ends",
+    "                                            (an environment id, production / pre / staging, or none = no deployment)",
     "",
   ].join("\n");
 }
@@ -976,6 +979,45 @@ async function runReview(
   return 0;
 }
 
+async function runTargetEnv(
+  argv: readonly string[],
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  const [first, ...rest] = argv;
+  const env = first && !first.startsWith("--") ? first : undefined;
+  const flags = parseFlags(env ? rest : argv);
+  const picked = pick(flags, ["task", "clear"]);
+  if (picked.clear !== undefined && picked.clear !== "true") {
+    throw new UsageError("--clear takes no value");
+  }
+  if (env && picked.clear) {
+    throw new UsageError("pass <env> or --clear, not both");
+  }
+  if (!picked.task && !caller.taskId) {
+    throw new UsageError(
+      "--task <id> is required outside a Harbormaster task session",
+    );
+  }
+  const result = await callOp(
+    socketPath,
+    "target_env",
+    {
+      ...(env ? { env } : {}),
+      ...(picked.clear ? { clear: true } : {}),
+      ...(picked.task ? { task: picked.task } : {}),
+    },
+    caller,
+  );
+  io.stdout(
+    flags.get("json") === "true"
+      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
+      : `${result.text}\n`,
+  );
+  return 0;
+}
+
 const IMPORT_USAGE =
   "usage: import list [--older] [--hidden] [--json] | import apply <candidateId>... [--preselected] [--fork <candidateId>]... [--move-here <candidateId>]... [--older] [--json] | import undo <batchId> [--json]";
 
@@ -1251,6 +1293,9 @@ export async function main(
     }
     if (command === "usage") {
       return await runUsage(rest, socketPath, io);
+    }
+    if (command === "target-env") {
+      return await runTargetEnv(rest, socketPath, caller, io);
     }
     if (command === "addons") {
       const [verb, ...flagArgs] = rest;

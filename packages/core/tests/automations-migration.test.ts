@@ -82,8 +82,10 @@ describe("planning the migration", () => {
     expect(
       ids(byVariant(["deployment-pipeline"])["types/development.yaml"]),
     ).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
     ]);
@@ -134,6 +136,7 @@ describe("planning the migration", () => {
 
     const files = result.plan.files;
     expect(ids(files["types/development.yaml"])).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "review-requested-enter-review",
       "pr-approved",

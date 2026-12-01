@@ -10,7 +10,10 @@ import type {
 } from "../src/contracts/automations.js";
 import type { Task } from "../src/contracts/model.js";
 import { diffSnapshots } from "../src/engines/automations/snapshot-diff.js";
-import { toAutomationTaskView } from "../src/engines/automations/views.js";
+import {
+  toAutomationTaskView,
+  toAutomationTaskViewIn,
+} from "../src/engines/automations/views.js";
 import { parseDeployedVersion } from "../src/engines/deployment.js";
 import {
   githubSource,
@@ -258,9 +261,139 @@ describe("version-endpoint source snapshots", () => {
     ]);
     expect(ctx.warnings).toEqual(["Permit bug: ECONNRESET"]);
   });
+
+  describe("targetReached, for a task with a target environment", () => {
+    const PRE = stage({ url: "https://pre.example/version" });
+    const PROD: AutomationEnvironmentView = {
+      id: "prod",
+      label: "Production",
+      hook: "version-endpoint",
+      options: { url: "https://prod.example/version" },
+    };
+    const GATE: AutomationEnvironmentView = {
+      id: "approval",
+      label: "Approval",
+      options: {},
+    };
+    async function factsFor(
+      overrides: Partial<Task>,
+      environments: AutomationEnvironmentView[],
+      deployed: string[],
+    ) {
+      const ctx = sourceContext([], {
+        tasks: [
+          toAutomationTaskViewIn(
+            task(overrides),
+            environments.map(({ id, label }) => ({ id, label })),
+          ),
+        ],
+        repositories: [{ id: REPO, deployment: { environments } }],
+      });
+      ctx.services.github.containsCommit = async (_r, _a, d) =>
+        deployed.includes(d);
+      const snapshots = (await versionEndpointSource.snapshot?.(ctx)) ?? [];
+      return snapshots.find((entry) => entry.subject === "task/t1")?.facts;
+    }
+
+    it("true once the target has the merge (deployed at or past it), false before", async () => {
+      expect(
+        await factsFor({ targetEnvironment: "pre" }, [PRE, PROD], ["1111111"]),
+      ).toEqual({
+        stageId: "pre",
+        satisfiedStageId: "pre",
+        next: "prod",
+        land: false,
+        targetReached: true,
+      });
+      expect(
+        await factsFor(
+          { targetEnvironment: "production" },
+          [PRE, PROD],
+          ["1111111"],
+        ),
+      ).toMatchObject({ satisfiedStageId: "pre", targetReached: false });
+      expect(
+        await factsFor({ targetEnvironment: "prod" }, [PRE, PROD], []),
+      ).toMatchObject({ satisfiedStageId: null, targetReached: false });
+    });
+
+    it("true for a target behind the environment the task waits at", async () => {
+      expect(
+        await factsFor(
+          {
+            targetEnvironment: "pre",
+            environment: { id: "prod", label: "Production" },
+          },
+          [PRE, PROD],
+          [],
+        ),
+      ).toMatchObject({
+        stageId: "prod",
+        satisfiedStageId: null,
+        targetReached: true,
+      });
+    });
+
+    it("never past a manual gate, even when the target beyond it has the merge", async () => {
+      expect(
+        await factsFor(
+          { targetEnvironment: "prod" },
+          [PRE, GATE, PROD],
+          ["1111111", "2222222"],
+        ),
+      ).toEqual({
+        stageId: "pre",
+        satisfiedStageId: "pre",
+        next: "approval",
+        land: false,
+        targetReached: false,
+      });
+    });
+
+    it("absent without a target, or for none / a target outside the pipeline", async () => {
+      for (const targetEnvironment of [undefined, "none", "qa"]) {
+        const facts = await factsFor(
+          targetEnvironment ? { targetEnvironment } : {},
+          [PRE, PROD],
+          ["1111111"],
+        );
+        expect(facts).not.toHaveProperty("targetReached");
+      }
+    });
+  });
 });
 
 describe("github source", () => {
+  it("targetEnvironment: the PR body's target-env tag, else a target-env label, normalized; null when absent", () => {
+    const base = {
+      number: 7,
+      url: "u",
+      state: "MERGED" as const,
+      isDraft: false,
+      reviewRequested: false,
+      reviewSubmitted: false,
+    };
+    expect(
+      pullRequestFacts({ ...base, body: "x\nTarget-Env: Prod\n" })
+        .targetEnvironment,
+    ).toBe("production");
+    expect(
+      pullRequestFacts({ ...base, labels: ["target-env:non-prod"] })
+        .targetEnvironment,
+    ).toBe("staging");
+    expect(
+      pullRequestFacts({
+        ...base,
+        body: "target-env: none",
+        labels: ["target-env:pre"],
+      }).targetEnvironment,
+    ).toBe("none");
+    expect(
+      pullRequestFacts({ ...base, body: "no tag", labels: ["bug"] })
+        .targetEnvironment,
+    ).toBeNull();
+  });
+
   it("maps an observed PR to diffable facts (absent values null)", () => {
     expect(
       pullRequestFacts({
@@ -296,6 +429,7 @@ describe("github source", () => {
       lastReviewerActivityAt: null,
       author: null,
       viewerIsAuthor: false,
+      targetEnvironment: null,
     });
   });
 
@@ -412,6 +546,32 @@ describe("harbormaster source (the board itself)", () => {
     expect(deploying?.facts).not.toHaveProperty("state");
     expect(deploying?.facts).not.toHaveProperty("awaitingKind");
     expect(deploying?.facts).not.toHaveProperty("stageId");
+    expect(deploying?.facts).not.toHaveProperty("targetEnvironment");
+  });
+
+  it("a target environment is a fact, so setting or clearing it is a targetEnvironmentChanged event", async () => {
+    const ctx = (targetEnvironment?: string) =>
+      sourceContext([], {
+        tasks: [
+          toAutomationTaskViewIn(
+            task(targetEnvironment ? { targetEnvironment } : {}),
+            [{ id: "pre", label: "Preprod deploy" }],
+          ),
+        ],
+      });
+    const before = (await harbormasterSource.snapshot?.(ctx())) ?? [];
+    const after = (await harbormasterSource.snapshot?.(ctx("pre-prod"))) ?? [];
+    expect(after[0]?.facts).toMatchObject({ targetEnvironment: "pre" });
+    let id = 0;
+    const base = diffSnapshots("harbormaster", {}, before, "t", () =>
+      String(++id),
+    );
+    const diff = diffSnapshots("harbormaster", base.subjects, after, "t", () =>
+      String(++id),
+    );
+    expect(diff.events.map((event) => [event.type, event.data])).toEqual([
+      ["harbormaster.task.targetEnvironmentChanged", { from: null, to: "pre" }],
+    ]);
   });
 
   it("every move becomes a phaseChanged / stageChanged / typeChanged / outcomeChanged / environmentChanged event", async () => {

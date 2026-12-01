@@ -53,6 +53,10 @@ export interface PullRequestStatus {
   title?: string;
   /** The PR's base branch. Reported by `view` only (not by the refresh lookups). */
   baseRefName?: string;
+  /** The PR's description (Markdown); read for its `target-env:` tag. */
+  body?: string;
+  /** The PR's label names. */
+  labels?: string[];
 }
 
 /**

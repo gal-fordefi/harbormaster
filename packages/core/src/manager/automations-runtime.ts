@@ -29,6 +29,7 @@ import type {
   AutomationsCheckResult,
   AutomationsFileAccess,
   AutomationsListing,
+  AutomationTaskView,
   AutomationVariables,
   CloudEvent,
   CreateTaskActionInput,
@@ -91,11 +92,12 @@ import {
 } from "../engines/automations/type-registry.js";
 import {
   automationConfigProblems,
+  pipelineEnvironments,
   repositoryViews,
   taskPhaseOf,
   taskStageOf,
   toAutomationRepoView,
-  toAutomationTaskView,
+  toAutomationTaskViewIn,
 } from "../engines/automations/views.js";
 import {
   BUILTIN_ADDON_NAME,
@@ -241,7 +243,7 @@ export class AutomationsRuntime {
     this.reportOnce(warnings, automationConfigProblems(input.config, known));
 
     const liveTasks = input.tasks.filter((task) => !task.archivedAt);
-    const taskViews = liveTasks.map(toAutomationTaskView);
+    const taskViews = liveTasks.map((task) => taskView(task, input.config));
     const repositories = repositoryViews(input.config, known);
     const now = this.deps.now();
     const time = now.toISOString();
@@ -950,7 +952,7 @@ export class AutomationsRuntime {
         }
         return {
           event,
-          task: task ? toAutomationTaskView(task) : null,
+          task: task ? taskView(task, config) : null,
           facts,
           repo: task?.repositoryId ? repoView(task.repositoryId) : null,
         };
@@ -1148,6 +1150,18 @@ function isDue(source: Source, state: SourceState, now: Date): boolean {
   if (source.interval === undefined) return false;
   if (source.interval <= 0 || !state.polledAt) return true;
   return now.getTime() - Date.parse(state.polledAt) >= source.interval;
+}
+
+/** A task as automations see it, its target resolved against its repository's environments. */
+function taskView(task: Task, config: GlobalConfig): AutomationTaskView {
+  return toAutomationTaskViewIn(
+    task,
+    pipelineEnvironments(
+      task.repositoryId
+        ? config.repositories?.[task.repositoryId]?.deployment
+        : undefined,
+    ),
+  );
 }
 
 function pendingKey(ruleId: string, taskId: string): string {

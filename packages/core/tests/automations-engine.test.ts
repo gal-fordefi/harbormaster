@@ -600,11 +600,13 @@ describe("the shipped files", () => {
     const ids = (file: string) =>
       parsed[file]?.automations.map((automation) => automation.id);
     expect(ids("types/development.yaml")).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "review-changes-requested",
       "review-requested-enter-review",
       "pr-approved",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
     ]);
@@ -637,8 +639,10 @@ describe("the shipped files", () => {
     expect(
       only({ movers: ["deployment-pipeline"] })["types/development.yaml"],
     ).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
     ]);

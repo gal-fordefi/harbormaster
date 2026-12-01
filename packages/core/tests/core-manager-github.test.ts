@@ -929,6 +929,52 @@ describe.skipIf(!gitAvailable)("CoreManager refresh", () => {
     expect(reloadedHealthy?.phase).toBe("waiting");
   });
 
+  it("keeps the PR's target-env tag on task.pr; the task's override wins until cleared, then target none lands it", async () => {
+    const f = await fixture();
+    const [repo] = await f.core.commands.listRepositories();
+    if (!repo) throw new Error("fixture repo not discovered");
+    const task = await f.core.commands.createTask({
+      title: "Docs tweak",
+      initialPrompt: "do it",
+      repositoryId: repo.id,
+      start: true,
+    });
+    await f.core.commands.moveTask(task.id, "in-progress");
+    const body = "Typo fix\n\ntarget-env: none";
+    f.pullRequests.statusByBranch.set(task.branch!, pr({ body }));
+    await f.core.commands.refresh();
+    expect((await f.core.commands.getTask(task.id))?.pr).toMatchObject({
+      targetEnvironment: "none",
+    });
+
+    const overridden = await f.core.commands.setTaskTargetEnvironment(
+      task.id,
+      "prod",
+    );
+    expect(overridden.targetEnvironment).toBe("production");
+    f.pullRequests.statusByBranch.set(
+      task.branch!,
+      pr({
+        body,
+        state: "MERGED",
+        mergeCommit: { oid: "abc1234", targetBranch: "main", url: "u" },
+      }),
+    );
+    await f.core.commands.refresh();
+    // No pipeline: the production target is the environment-less wait.
+    expect(await f.core.commands.getTask(task.id)).toMatchObject({
+      stage: "deploying",
+      environment: { id: "__production" },
+    });
+
+    await f.core.commands.setTaskTargetEnvironment(task.id, null);
+    await f.core.commands.refresh();
+    expect(await f.core.commands.getTask(task.id)).toMatchObject({
+      phase: "done",
+      outcome: "completed",
+    });
+  });
+
   it("advances a deployment pipeline exactly one stage per refresh() call", async () => {
     const f = await fixture();
     const [repo] = await f.core.commands.listRepositories();

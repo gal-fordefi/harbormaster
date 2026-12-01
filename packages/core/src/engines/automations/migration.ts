@@ -164,10 +164,13 @@ export function planRulesMigration(
       .map((block) => block.id),
   );
   // The type files supply the unedited defaults; they leave out what the
-  // user deleted or edited.
-  const exclude = new Set(
-    [...edited, ...deleted].filter((id) => typeScoped.has(id)),
-  );
+  // user deleted or edited, and the new automations that follow a deleted one.
+  const exclude = new Set([
+    ...[...edited, ...deleted].filter((id) => typeScoped.has(id)),
+    ...defaultAutomationBlocks()
+      .filter((block) => block.follows && deleted.includes(block.follows))
+      .map((block) => block.id),
+  ]);
   const dropIds = new Set([...unedited].filter((id) => typeScoped.has(id)));
 
   const files: Record<string, string> = {};

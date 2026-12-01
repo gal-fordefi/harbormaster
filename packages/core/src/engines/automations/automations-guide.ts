@@ -38,6 +38,8 @@ const TASK_FIELDS: Record<keyof AutomationTaskView, string> = {
     "inputs given on entering the stage, e.g. `task.stageInputs.permalink`; `{}` when none",
   environment:
     'the deploy environment while the task is in a deploy stage: `{ id, label }` (`id` is `"__production"` for the environment-less wait), `null` otherwise (was `task.awaiting.stageId`)',
+  targetEnvironment:
+    "where the deployment ends: a `repo.deployment.environments` id, `\"none\"` (no deployment after merge), or `null` (the whole pipeline). The task's override (`harbormaster set_target_env`) wins over the PR's `target-env: <env>` body line or label (also `facts.github.targetEnvironment`)",
   outcome: '`"completed"` | `"dropped"` for a Done task, `null` otherwise',
   branch: "branch name or `null`",
   repository: "repository id (`github.com/org/repo`) or `null`",
@@ -341,7 +343,9 @@ ${taskFields}
     )}. \`state\` is \`"open"\` | \`"draft"\` | \`"merged"\` | \`"closed"\`; \`reviewDecision\` is lower-case (\`"approved"\`, \`"changes_requested"\`, \`"review_required"\`) or \`null\`.
   - \`facts["version-endpoint"]\`: \`stageId\` (the deploy environment the task waits
     at), \`satisfiedStageId\`, \`next\` (environment to enter next or \`null\`), \`land\`
-    (deployed past the last environment). Use brackets: the id has a dash.
+    (deployed past the last environment), and for a task with a
+    \`targetEnvironment\` in the pipeline \`targetReached\` (deployed there; read it
+    as \`.?targetReached.orValue(false)\`). Use brackets: the id has a dash.
   - \`facts.harbormaster\`: \`phase\`, \`type\`, \`stage\`, \`outcome\`, \`environment\` (the
     environment id), \`repository\`, \`branch\`, \`pipeline\` (the repository's environment
     ids), \`agent\` (\`"working"\` | \`"idle"\` | \`"your-move"\` | \`"error"\` |

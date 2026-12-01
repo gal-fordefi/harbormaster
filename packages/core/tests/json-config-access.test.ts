@@ -341,6 +341,33 @@ describe("JsonConfigAccess", () => {
     );
   });
 
+  it("reads an environment's target aliases (trimmed) and rejects non-name entries", async () => {
+    const write = (aliases: unknown) =>
+      writeFile(
+        path,
+        JSON.stringify({
+          repositories: {
+            "github.com/acme/x": {
+              deployment: {
+                environments: [{ id: "eu", label: "EU", aliases }],
+              },
+            },
+          },
+        }),
+      );
+    await write([" production ", "live"]);
+    const config = await new JsonConfigAccess(path).load();
+    expect(
+      config.repositories?.["github.com/acme/x"]?.deployment?.environments,
+    ).toEqual([{ id: "eu", label: "EU", aliases: ["production", "live"] }]);
+    for (const bad of ["production", [""], [1]]) {
+      await write(bad);
+      await expect(new JsonConfigAccess(path).load()).rejects.toThrow(
+        "aliases must be an array of names",
+      );
+    }
+  });
+
   it("rejects an empty stages array and duplicate stage ids", async () => {
     await writeFile(
       path,

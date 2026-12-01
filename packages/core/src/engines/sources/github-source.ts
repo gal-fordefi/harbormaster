@@ -20,6 +20,7 @@ import {
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
 } from "../../contracts/settings.js";
 import { taskSubject } from "../automations/snapshot-diff.js";
+import { pullRequestTargetEnvironment } from "../target-environment.js";
 
 export const GITHUB_SOURCE_ID = "github";
 
@@ -121,6 +122,7 @@ export function pullRequestFacts(
     lastReviewerActivityAt: status.lastReviewerActivityAt ?? null,
     author: status.author ?? null,
     viewerIsAuthor: status.viewerIsAuthor ?? null,
+    targetEnvironment: pullRequestTargetEnvironment(status) ?? null,
   };
 }
 
