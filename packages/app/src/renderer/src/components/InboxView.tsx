@@ -292,6 +292,16 @@ export function InboxView({
               label: "Open",
               run: () => onOpenTask(created),
             });
+          } else if (
+            button?.action === "requestReviewers" &&
+            result.requestedReviewers?.length
+          ) {
+            pushToast(
+              `Requested review from ${result.requestedReviewers
+                .map((login) => `@${login}`)
+                .join(", ")}`,
+              "success",
+            );
           }
         } catch (error) {
           pushToast(error instanceof Error ? error.message : String(error));

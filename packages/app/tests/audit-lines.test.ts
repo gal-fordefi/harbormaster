@@ -118,6 +118,15 @@ describe("audit lines", () => {
     expect(
       auditActionVerb({
         ...move,
+        action: "suggestReviewers",
+        with: {},
+        outcome: "skipped",
+        detail: "already asked",
+      }),
+    ).toBe("Skipped: suggested reviewers (already asked)");
+    expect(
+      auditActionVerb({
+        ...move,
         action: "message",
         outcome: "failed",
         detail: "x",
