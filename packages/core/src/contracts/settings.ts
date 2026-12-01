@@ -6,6 +6,7 @@
 // Electron or filesystem types.
 
 import type { JsonSchema } from "./automations.js";
+import { COMMIT_POLICIES, DEFAULT_COMMIT_POLICY } from "./sign-gate.js";
 import {
   DEFAULT_HARNESS_ID,
   DEFAULT_LAUNCH_BYPASS_PERMISSIONS,
@@ -171,6 +172,19 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     default: DEFAULT_LAUNCH_BYPASS_PERMISSIONS,
     title: "Skip permission prompts for launched tasks",
     help: "Tasks started in the background run without asking for permission.",
+    section: "agents",
+  },
+  {
+    key: "launch.commitPolicy",
+    type: "enum",
+    default: DEFAULT_COMMIT_POLICY,
+    values: COMMIT_POLICIES,
+    valueLabels: {
+      agent: "Agent commits and pushes",
+      "human-signs": "I sign and push",
+    },
+    title: "Who commits task work",
+    help: "With \"I sign and push\", agents only stage their changes and propose a commit message; you review it in the inbox and sign & push from a terminal in the task (for signing keys that ask for Touch ID or a YubiKey).",
     section: "agents",
   },
   {

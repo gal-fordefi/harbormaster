@@ -4,6 +4,7 @@
 // where it makes sense.
 
 import type { TaskImportInfo } from "./import.js";
+import type { CommitPolicy } from "./sign-gate.js";
 import type { TaskUsage } from "./usage.js";
 
 export const STATE_VERSION = 1 as const;
@@ -141,6 +142,8 @@ export interface RepositoryConfig {
   defaultHarness?: string;
   /** Permission bypass for launched tasks in this repository; overrides `GlobalConfig.launch.bypassPermissions` (decision R7). */
   bypassPermissions?: boolean;
+  /** Who commits this repository's task work; overrides `GlobalConfig.launch.commitPolicy` (docs/pr-ops-port/sign-gate.md). */
+  commitPolicy?: CommitPolicy;
 }
 
 /**
@@ -557,6 +560,8 @@ export interface GlobalConfig {
     defaultType?: string;
     /** Launched (background) tasks skip permission prompts (decision R7); absent = `DEFAULT_LAUNCH_BYPASS_PERMISSIONS`. */
     bypassPermissions?: boolean;
+    /** Who commits repository task work (docs/pr-ops-port/sign-gate.md); absent = `DEFAULT_COMMIT_POLICY` (`agent`). */
+    commitPolicy?: CommitPolicy;
   };
   /** Agents beyond the built-in Pi and Claude Code. */
   agents?: { custom?: CustomAgentConfig[] };

@@ -32,10 +32,11 @@ import type { CoreEventBus } from "../utilities/event-bus.js";
 /** Global settings a repository entry (`repositories.<id>.<field>`) can override (S8). */
 const REPOSITORY_OVERRIDES: ReadonlyArray<{
   key: string;
-  field: "defaultHarness" | "bypassPermissions";
+  field: "defaultHarness" | "bypassPermissions" | "commitPolicy";
 }> = [
   { key: "launch.defaultHarness", field: "defaultHarness" },
   { key: "launch.bypassPermissions", field: "bypassPermissions" },
+  { key: "launch.commitPolicy", field: "commitPolicy" },
 ];
 
 export interface SettingsRuntimeDeps {
