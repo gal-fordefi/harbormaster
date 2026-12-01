@@ -318,6 +318,7 @@ describe("the shipped default automations", () => {
       '"latestReplyIsViewer" in facts.slack',
       "facts.slack.latestReplyIsViewer == false",
     ),
+    "harbormaster-error-inbox": undefined,
   };
 
   const automations = Object.entries(defaultAutomationFiles()).flatMap(

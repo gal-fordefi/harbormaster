@@ -28,6 +28,7 @@ export * from "./launch-files-access.js";
 export * from "./local-addon-access.js";
 export * from "./local-automations-file-access.js";
 export * from "./local-environment-probe-access.js";
+export * from "./local-error-signal-access.js";
 export * from "./local-folder-access.js";
 export * from "./local-onboarding-probe-access.js";
 export * from "./local-review-support-probe-access.js";

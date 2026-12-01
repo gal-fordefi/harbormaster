@@ -53,6 +53,8 @@ export interface InboxItem {
   taskId?: string;
   /** Provenance for rule items. */
   ruleId?: string;
+  /** The `inbox` action's `dedupeKey` (engines/inbox-dedupe.ts). */
+  dedupeKey?: string;
   eventId?: string;
   createdAt: string;
   /** Priority tab (default true); a rule sets `priority: false` for Other. */

@@ -596,6 +596,7 @@ describe("settings commands and change reactions", () => {
       "github",
       "version-endpoint",
       "slack",
+      "errors",
       "pinger",
     ]);
     expect(settings.sources.find((source) => source.id === "github")).toEqual(

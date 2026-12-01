@@ -618,10 +618,11 @@ describe("the shipped files", () => {
     expect(ids("general.yaml")).toEqual([
       "review-requested-inbox",
       "slack-reply-resume",
+      "harbormaster-error-inbox",
     ]);
   });
 
-  it("legacy mover variants keep only their automations", () => {
+  it("legacy mover variants keep only their automations (the mover-less error monitor always ships)", () => {
     const only = (movers: Parameters<typeof defaultAutomationFiles>[0]) =>
       Object.fromEntries(
         Object.entries(defaultAutomationFiles(movers)).map(([file, body]) => {
@@ -631,7 +632,7 @@ describe("the shipped files", () => {
         }),
       );
     expect(only({ movers: [] })).toEqual({
-      "general.yaml": [],
+      "general.yaml": ["harbormaster-error-inbox"],
       "types/development.yaml": [],
       "types/review.yaml": [],
       "types/chat.yaml": [],
@@ -649,7 +650,7 @@ describe("the shipped files", () => {
     expect(
       only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),
     ).toMatchObject({
-      "general.yaml": ["slack-reply-resume"],
+      "general.yaml": ["slack-reply-resume", "harbormaster-error-inbox"],
     });
   });
 });

@@ -328,6 +328,7 @@ describe("automations runtime through createCore", () => {
     expect(listing.general.automations.map((a) => a.id)).toEqual([
       "review-requested-inbox",
       "slack-reply-resume",
+      "harbormaster-error-inbox",
     ]);
     expect(
       listing.types.map((entry) => [
@@ -371,6 +372,7 @@ describe("automations runtime through createCore", () => {
       "github",
       "version-endpoint",
       "slack",
+      "errors",
     ]);
     expect(addons[0]?.stages.map((stage) => stage.id)).toEqual([
       "review",
