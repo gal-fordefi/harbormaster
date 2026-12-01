@@ -34,4 +34,5 @@ export * from "./pi-model-catalog-access.js";
 export * from "./pi-session-usage-access.js";
 export * from "./scratch-workspace-access.js";
 export * from "./session-presence-access.js";
+export * from "./slack-web-access.js";
 export * from "./timed-access.js";
