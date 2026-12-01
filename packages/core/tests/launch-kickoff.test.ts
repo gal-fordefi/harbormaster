@@ -2,7 +2,10 @@
 // /docs/design-decisions.md "Launching tasks from an agent" "Kickoff contract").
 
 import { describe, expect, it } from "vitest";
-import { buildLaunchKickoffPrompt } from "../src/engines/launch-kickoff.js";
+import {
+  buildLaunchKickoffPrompt,
+  MULTI_LENS_REVIEW_INSTRUCTIONS,
+} from "../src/engines/launch-kickoff.js";
 
 describe("buildLaunchKickoffPrompt", () => {
   it("lists all six points for a repository-backed standalone task", () => {
@@ -116,6 +119,34 @@ describe("buildLaunchKickoffPrompt", () => {
     });
     expect(chat).toContain("directly in the user's folder (no worktree)");
     expect(chat).not.toMatch(/worktree\.|Run the repository's|Commit with/);
+  });
+
+  it("multiLensReview appends the multi-lens review instructions to reviewer launches only", () => {
+    const reviewer = buildLaunchKickoffPrompt({
+      hasRepository: true,
+      pullRequest: { number: 7, role: "reviewer" },
+      multiLensReview: true,
+    });
+    expect(reviewer.endsWith(`\n\n${MULTI_LENS_REVIEW_INSTRUCTIONS}`)).toBe(
+      true,
+    );
+    expect(reviewer).toMatch(/4\. As your FINAL action/);
+    expect(MULTI_LENS_REVIEW_INSTRUCTIONS).toMatch(
+      /Security.*Functionality.*Coding standards/s,
+    );
+    expect(MULTI_LENS_REVIEW_INSTRUCTIONS).toContain("Cannot verify");
+    for (const input of [
+      { pullRequest: { number: 7, role: "reviewer" as const } },
+      {
+        pullRequest: { number: 7, role: "author" as const },
+        multiLensReview: true,
+      },
+      { multiLensReview: true },
+    ]) {
+      expect(
+        buildLaunchKickoffPrompt({ hasRepository: true, ...input }),
+      ).not.toContain("multi-lens");
+    }
   });
 
   it("a task AT the max nesting depth gets one line saying it cannot launch subtasks", () => {
