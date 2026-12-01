@@ -1,4 +1,11 @@
-import { Archive, FolderMinus, Loader2, Play, RotateCcw } from "lucide-react";
+import {
+  Archive,
+  FolderMinus,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+} from "lucide-react";
 import type { JSX, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import type { Task } from "../../../preload/api";
@@ -9,12 +16,14 @@ import {
   canChangeType,
   canDone,
   canDrop,
+  canHold,
   canMoveTo,
   canReopen,
   dropTaskMutation,
   moveTaskMutation,
   removeExternalWorktreeMutation,
   reopenTaskMutation,
+  setTaskHoldMutation,
   startTaskMutation,
   toDoneMutation,
 } from "../lib/task-mutations";
@@ -30,7 +39,8 @@ import { Kbd } from "./ui/kbd";
  * The focused task's workflow verbs in `TaskWorkspace`'s header — the only
  * place workflow buttons live (a board card's only button is its hover ×
  * Archive; the board drives the same verbs by key and drag): Start
- * (backlog) · Review ▾ (In progress/Waiting, see ReviewButton) · Move to… ·
+ * (backlog) · Review ▾ (In progress/Waiting, see ReviewButton) · Hold
+ * (a started task with its own PR: pauses PR care) · Move to… ·
  * Done · Drop · Change type…, or Reopen once Done; Archive (takes it off the
  * board, completing it first if needed) on every task not archived yet.
  * Move to… opens the shared stage picker (`MoveToDialog`); which stages
@@ -43,7 +53,15 @@ import { Kbd } from "./ui/kbd";
  */
 export function TaskActions({ task }: { task: Task }): JSX.Element {
   const [busy, setBusy] = useState<
-    "start" | "move" | "done" | "drop" | "reopen" | "archive" | "remove" | null
+    | "start"
+    | "move"
+    | "hold"
+    | "done"
+    | "drop"
+    | "reopen"
+    | "archive"
+    | "remove"
+    | null
   >(null);
   // Remove worktree… (docs/import.md I15): a Done/archived task whose folder
   // is an imported External worktree still on disk. Read from the binding,
@@ -94,6 +112,19 @@ export function TaskActions({ task }: { task: Task }): JSX.Element {
     setBusy("start");
     try {
       await startTaskMutation(task, types);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleHold(
+    event: MouseEvent<HTMLButtonElement>,
+  ): Promise<void> {
+    stopClick(event);
+    if (busy) return;
+    setBusy("hold");
+    try {
+      await setTaskHoldMutation(task.id, !task.hold);
     } finally {
       setBusy(null);
     }
@@ -288,6 +319,28 @@ export function TaskActions({ task }: { task: Task }): JSX.Element {
       )}
       {(phase === "in-progress" || phase === "waiting") && (
         <ReviewButton task={task} />
+      )}
+      {canHold(task) && (
+        <Button
+          size="sm"
+          variant={task.hold ? "default" : "ghost"}
+          disabled={busy !== null}
+          onClick={handleHold}
+          aria-pressed={task.hold === true}
+          data-testid={`hold-task-button-${task.id}`}
+          title={
+            task.hold
+              ? "On hold: PR care sends the agent no CI, conflict or review-thread nudges. Click to release."
+              : "Hold: stop PR care from nudging the agent about CI, conflicts and review threads"
+          }
+        >
+          {busy === "hold" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Pause className="h-3.5 w-3.5" />
+          )}
+          {task.hold ? "On hold" : "Hold"}
+        </Button>
       )}
       <Button
         size="sm"

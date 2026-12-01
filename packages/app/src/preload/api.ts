@@ -586,6 +586,8 @@ export interface HarbormasterApi {
     listChildren(parentTaskId: string): Promise<Task[]>;
     /** Nest an existing task under `parentTaskId`, or make it standalone with `null`, with its whole subtree. See `CoreCommands.setTaskParent`. */
     setTaskParent(taskId: string, parentTaskId: string | null): Promise<Task>;
+    /** Put a task on hold (PR care sends no nudges and makes no moves) or release it. See `CoreCommands.setTaskHold`. */
+    setTaskHold(taskId: string, hold: boolean): Promise<Task>;
     /** Every task with computed usage, filtered by `query`, most tokens first; parents carry their children's roll-up (docs/costs.md). See `CoreCommands.listTaskUsage`. */
     listTaskUsage(query?: TaskUsageQuery): Promise<TaskUsageRow[]>;
     /** Recompute one task's usage from its session files now (the usage popover's refresh). See `CoreCommands.refreshTaskUsage`. */
