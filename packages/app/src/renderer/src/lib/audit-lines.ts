@@ -88,7 +88,9 @@ export function auditActionVerb(entry: AuditActionEntry): string {
         ? "Created a task"
         : entry.action === "message"
           ? "Sent a message"
-          : `Ran ${entry.action}`;
+          : entry.action === "suggestReviewers"
+            ? "Suggested reviewers"
+            : `Ran ${entry.action}`;
   return entry.outcome === "applied"
     ? what
     : `${humanize(entry.outcome)}: ${what[0]?.toLowerCase()}${what.slice(1)}${detail}`;

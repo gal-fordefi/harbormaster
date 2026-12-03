@@ -10,9 +10,16 @@ import "dockview-react/dist/styles/dockview.css";
 import { RefreshCw, X } from "lucide-react";
 import type { TaskPhase } from "../../../preload/api";
 import { flattenBoard, useBoard, useManualRefresh } from "../core-client";
+import { sendPaneLine } from "../lib/pane-input-mailbox";
 import { modKeyLabel } from "../lib/platform";
 import { registerWorkspaceFocus } from "../lib/renderer-diagnostics";
 import { registerReviewSource } from "../lib/review-close";
+import {
+  signPanelId,
+  type TaskShellOpen,
+  taskShells,
+  useTaskShells,
+} from "../lib/task-shells";
 import { taskPhase } from "../lib/task-stage";
 import {
   reviewPanelId,
@@ -29,6 +36,7 @@ import {
   withLivePrimaryCwd,
 } from "../lib/workspace-persistence";
 import { makeGroupHeaderActions } from "./GroupHeaderActions";
+import { JiraChip } from "./JiraChip";
 import { OpenInButton } from "./OpenInButton";
 import { ResumeEmptyState } from "./ResumeEmptyState";
 import { SidebarRevealButton } from "./SidebarReveal";
@@ -228,6 +236,15 @@ export const TaskWorkspace = memo(function TaskWorkspace({
     for (const open of pendingOpens) applyUrlOpen(api, taskId, open);
   }, [api, bootstrapped, pendingOpens, taskId]);
 
+  // Inbox Sign & push (docs/pr-ops-port/sign-gate.md): run the queued line
+  // in this task's Sign & push shell, opening it if needed, and focus it.
+  const pendingShells = useTaskShells().pending[taskId];
+  useEffect(() => {
+    if (!api || !bootstrapped || !pendingShells) return;
+    taskShells.take(taskId);
+    for (const open of pendingShells) applyShellOpen(api, taskId, open);
+  }, [api, bootstrapped, pendingShells, taskId]);
+
   // Closing the workspace closes a live review session first (App.tsx,
   // lib/review-close.ts), which reads the review tab's URL from here.
   useEffect(() => {
@@ -373,6 +390,7 @@ export const TaskWorkspace = memo(function TaskWorkspace({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <SidebarRevealButton />
           {task && <TaskUsageChip task={task} />}
+          {task && <JiraChip task={task} />}
           {task && <TaskAudit taskId={task.id} revision={task.updatedAt} />}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -430,6 +448,28 @@ export const TaskWorkspace = memo(function TaskWorkspace({
     </div>
   );
 });
+
+/** One queued shell open (lib/task-shells.ts): reuse or add the task's Sign & push shell. */
+function applyShellOpen(
+  api: DockviewApi,
+  taskId: string,
+  open: TaskShellOpen,
+): void {
+  const id = signPanelId(taskId);
+  const existing = api.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+  } else {
+    api.addPanel({
+      id,
+      component: "terminal",
+      tabComponent: "terminal",
+      title: "Sign & push",
+      params: { cwd: open.cwd, taskId, primary: false },
+    });
+  }
+  sendPaneLine(id, open.command);
+}
 
 /** One queued open (lib/task-urls.ts) applied to a task's dockview. */
 function applyUrlOpen(

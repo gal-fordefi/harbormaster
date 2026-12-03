@@ -581,6 +581,16 @@ describe("type files", () => {
   });
 });
 
+const PR_CARE_IDS = [
+  "pr-care-fix-ci",
+  "pr-care-ci-back-to-work",
+  "pr-care-ci-gave-up",
+  "pr-care-resolve-conflicts",
+  "pr-care-conflicts-gave-up",
+  "pr-care-review-threads",
+  "pr-care-threads-gave-up",
+];
+
 describe("the shipped files", () => {
   const parsed = Object.fromEntries(
     Object.entries(defaultAutomationFiles()).map(([file, body]) => [
@@ -600,23 +610,33 @@ describe("the shipped files", () => {
     const ids = (file: string) =>
       parsed[file]?.automations.map((automation) => automation.id);
     expect(ids("types/development.yaml")).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "review-changes-requested",
       "review-requested-enter-review",
       "pr-approved",
+      "suggest-reviewers",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      ...PR_CARE_IDS,
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids("types/review.yaml")).toEqual([
       "reviewer-author-activity",
       "reviewer-pr-closed",
     ]);
     expect(ids("types/chat.yaml")).toEqual([]);
-    expect(ids("general.yaml")).toEqual(["review-requested-inbox"]);
+    expect(ids("general.yaml")).toEqual([
+      "review-requested-inbox",
+      "slack-reply-resume",
+      "harbormaster-error-inbox",
+    ]);
   });
 
-  it("legacy mover variants keep only their automations", () => {
+  it("legacy mover variants keep only their automations (the mover-less error monitor always ships)", () => {
     const only = (movers: Parameters<typeof defaultAutomationFiles>[0]) =>
       Object.fromEntries(
         Object.entries(defaultAutomationFiles(movers)).map(([file, body]) => {
@@ -625,24 +645,30 @@ describe("the shipped files", () => {
           return [file, result.automations.map((a) => a.id)];
         }),
       );
+    // The Jira proposals never move a task: no mover owns them.
     expect(only({ movers: [] })).toEqual({
-      "general.yaml": [],
-      "types/development.yaml": [],
+      "general.yaml": ["harbormaster-error-inbox"],
+      "types/development.yaml": ["jira-propose-review", "jira-propose-done"],
       "types/review.yaml": [],
       "types/chat.yaml": [],
     });
     expect(
       only({ movers: ["deployment-pipeline"] })["types/development.yaml"],
     ).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      ...PR_CARE_IDS,
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(
       only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),
     ).toMatchObject({
-      "general.yaml": [],
+      "general.yaml": ["slack-reply-resume", "harbormaster-error-inbox"],
     });
   });
 });

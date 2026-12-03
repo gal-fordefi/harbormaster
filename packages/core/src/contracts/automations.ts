@@ -10,12 +10,17 @@
 // This file replaces `contracts/rules.ts`, which now only re-exports it with
 // the pre-rename names as deprecated aliases.
 
+import type { ErrorSignalAccess } from "./errors.js";
+import type { PullRequestCheckContext } from "./github.js";
+import type { JiraIssue, JiraSite } from "./jira.js";
 import type {
   PullRequestRole,
   TaskKind,
   TaskPullRequest,
   TaskState,
 } from "./model.js";
+import type { ReviewRequestHit } from "./reviewers.js";
+import type { SlackAccess } from "./slack.js";
 import type {
   TaskEnvironment,
   TaskOutcome,
@@ -120,6 +125,13 @@ export interface AutomationTaskView {
   stageInputs: Record<string, string>;
   /** The deploy environment while in a deploy stage, `null` otherwise. */
   environment: TaskEnvironment | null;
+  /**
+   * Where the task's deployment ends: a `repo.deployment.environments` id,
+   * `"none"` (no deployment after merge), or `null` (no target, or one no
+   * environment matches: the whole pipeline). The task's override wins
+   * over its PR's `target-env:` tag.
+   */
+  targetEnvironment: string | null;
   /** `completed` | `dropped` for a Done task, `null` otherwise. */
   outcome: TaskOutcome | null;
   branch: string | null;
@@ -131,6 +143,8 @@ export interface AutomationTaskView {
   createdAt: string;
   /** ISO time the task last changed phase (was `stateChangedAt`). */
   phaseChangedAt: string;
+  /** The user put the task on hold (`setTaskHold`): PR care leaves it alone. */
+  hold: boolean;
 }
 
 /** I/O a built-in or addon source may use; core wires these to its access layer. */
@@ -156,6 +170,8 @@ export interface SourceServices {
     ): Promise<Array<{ oid: string; subject: string }>>;
     /** Open PRs matching a GitHub search query (`review-requested:@me`, `mentions:@me`); absent when the backend cannot search. */
     searchPullRequests?(query: string): Promise<SearchedPullRequest[]>;
+    /** Open PRs requesting the viewer's review, with how they asked (the `reviewRequest` filters); absent = the plain search. */
+    searchReviewRequests?(): Promise<ReviewRequestHit[]>;
   };
   http: {
     /** GET a small text document (cached ~5 minutes per URL). */
@@ -172,6 +188,20 @@ export interface SourceServices {
     /** Uncommitted changes in the task's git worktree; `undefined` without one; throws when git cannot be read. */
     worktreeDirty(taskId: string): Promise<boolean | undefined>;
   };
+  /**
+   * Slack Web API reads behind the `slack` source (docs/pr-ops-port/slack.md).
+   * Absent in hand-built runtimes; `hasToken()` is false until the user
+   * stores a token.
+   */
+  slack?: Pick<SlackAccess, "hasToken" | "whoAmI" | "threadReplies">;
+  /** Harbormaster's own logs behind the `errors` source; absent in hand-built runtimes (the source then reports nothing). */
+  errors?: ErrorSignalAccess;
+  /** Jira Cloud reads behind the `jira` source; absent in hosts without Jira access (the source then warns once). */
+  jira?: {
+    issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
+    /** Returns whether a `jiraApply` asked for a fresh poll since the last call, clearing the flag. */
+    consumePollRequest?(): boolean;
+  };
 }
 
 /** What the github source reads per observed PR (a superset of `PullRequestStatus`). */
@@ -185,6 +215,8 @@ export interface SourcePullRequestFacts {
   humanFeedbackOnHead?: boolean;
   reviewRequested: boolean;
   reviewSubmitted: boolean;
+  /** A human other than the author submitted a review (bots excluded, unlike `reviewSubmitted`). */
+  humanReviewSubmitted?: boolean;
   headRefOid?: string;
   mergeCommit?: { oid: string; targetBranch?: string };
   mergedAt?: string;
@@ -195,6 +227,16 @@ export interface SourcePullRequestFacts {
   unresolvedThreads?: number;
   lastAuthorActivityAt?: string;
   lastReviewerActivityAt?: string;
+  /** PR description, read for its `target-env:` tag and blocker lines (never a fact itself). */
+  body?: string;
+  labels?: string[];
+  /** The PR's title, when the lookup reported it (the `jira` source reads issue keys from it; PR care reads blocker patterns). */
+  title?: string;
+  mergeable?: "mergeable" | "conflicting" | "unknown";
+  checkContexts?: readonly PullRequestCheckContext[];
+  failingChecks?: string[];
+  failingRunIds?: string[];
+  unresolvedThreadsUntouched?: number;
 }
 
 /** One PR from a GitHub search (unbound github facts). */
@@ -225,6 +267,16 @@ export interface SourceContext {
   services: SourceServices;
   /** Report a problem observing something (surfaces as a refresh warning). */
   warn(message: string): void;
+  /**
+   * Another source's facts for `subject` as it reported them this tick;
+   * `undefined` when that source has not polled yet this tick (built-ins
+   * run in `builtinSources` order), is off, or does not know the subject.
+   * Absent in hand-built contexts.
+   */
+  factsOf?(
+    sourceId: string,
+    subject: string,
+  ): Record<string, unknown> | undefined;
 }
 
 /**
@@ -384,15 +436,45 @@ export interface StageMoveActionInput {
   outcome?: "completed" | "dropped";
 }
 
+/** Built-in automation action names (canonical single source for schema, engine, and runtime). */
+export const BUILTIN_AUTOMATION_ACTIONS = [
+  "move",
+  "inbox",
+  "createTask",
+  "message",
+  "suggestReviewers",
+] as const;
+
+export type BuiltinAutomationAction =
+  (typeof BUILTIN_AUTOMATION_ACTIONS)[number];
+
+/** Inbox button actions allowed inside YAML `inbox` automation actions. */
+export const AUTOMATION_INBOX_BUTTON_ACTIONS = [
+  "openTask",
+  "createTask",
+  "dismiss",
+  "snooze",
+  "jiraApply",
+  "requestReviewers",
+] as const;
+
+export type AutomationInboxButtonAction =
+  (typeof AUTOMATION_INBOX_BUTTON_ACTIONS)[number];
+
 /** `inbox` action input. */
 export interface InboxActionInput {
   title: string;
   body?: string;
   /** `false` files the item under Other instead of Priority (default true). */
   priority?: boolean;
+  /**
+   * Stable identity of what the item is about: not filed again while an item
+   * with the same key is open or snoozed, or was dismissed (engines/inbox-dedupe.ts).
+   */
+  dedupeKey?: string;
   buttons?: Array<{
     label: string;
-    action: "openTask" | "createTask" | "dismiss" | "snooze";
+    action: AutomationInboxButtonAction;
     with?: Record<string, unknown>;
   }>;
 }

@@ -70,6 +70,8 @@ import type {
   SetDefaultAgentInput,
 } from "./onboarding.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
+import type { ProposeCommitInput, ProposeCommitResult } from "./sign-gate.js";
+import type { SlackDraftInput, SlackDraftResult } from "./slack.js";
 import type { BoardView, StageCommandsContract } from "./stages.js";
 import type { TaskUsage, TaskUsageQuery, TaskUsageRow } from "./usage.js";
 import type { RepositoryInfo } from "./workspace.js";
@@ -574,6 +576,19 @@ export interface CoreCommands extends StageCommandsContract {
    * untouched (`baseBranch: "parent"` is a launch-time choice).
    */
   setTaskParent(taskId: string, parentTaskId: string | null): Promise<Task>;
+  /**
+   * Override where the task's deployment ends (`Task.targetEnvironment`,
+   * docs/pr-ops-port/target-env.md): an environment id or alias of its
+   * repository's pipeline, `production` / `pre` / `staging`, or `none` (no
+   * deployment after merge); `null` clears the override (back to the PR's
+   * `target-env:` tag). Rejects a target that names no environment.
+   */
+  setTaskTargetEnvironment(
+    taskId: string,
+    target: string | null,
+  ): Promise<Task>;
+  /** Put a task on hold (`true`) or release it: the PR care automations skip a held task (docs/pr-ops-port/pr-care.md). */
+  setTaskHold(taskId: string, hold: boolean): Promise<Task>;
   /** Current effective launch settings (`GlobalConfig.launch`, defaulted), for a frontend to show/enforce the concurrency cap without touching config files. */
   getLaunchSettings(repositoryId?: string): Promise<LaunchSettings>;
   /**
@@ -823,6 +838,18 @@ export interface CoreCommands extends StageCommandsContract {
     taskId: string,
     outcome: { status: "done" | "blocked"; note?: string },
   ): Promise<ReportTaskOutcomeResult>;
+  /**
+   * The agent's proposed commit under `commitPolicy: "human-signs"`
+   * (`propose_commit`, docs/pr-ops-port/sign-gate.md): records the message
+   * in a file outside the worktree and posts (or replaces) the task's
+   * Priority "Ready to sign & push" inbox item with the staged diffstat.
+   * Never commits. Rejects when nothing is staged, the task is not a
+   * repository author task, or its repository's policy is `agent`.
+   */
+  proposeCommit(
+    taskId: string,
+    input: ProposeCommitInput,
+  ): Promise<ProposeCommitResult>;
   /** Liveness / turn / outcome snapshot of the task's agent session. */
   getPresence(taskId: string): Promise<PresenceStatus>;
   /** Messages awaiting the user's approval, oldest first. */
@@ -936,6 +963,14 @@ export interface CoreCommands extends StageCommandsContract {
    * worktree, live pane): "deployed and ready to land, mark it Done".
    */
   listReadyToLand(): Promise<ReadyToLandEntry[]>;
+  /**
+   * File a Slack message draft for approval (the `slack_draft` tool,
+   * docs/pr-ops-port/slack.md): a Priority inbox item showing where it goes
+   * and the text, with Send (`slackSend`) and Dismiss. Never sends. The
+   * destination is `permalink`'s thread, else `channelId`, else the task's
+   * Slack stage permalink; rejects when there is none.
+   */
+  draftSlackReply(input: SlackDraftInput): Promise<SlackDraftResult>;
   /**
    * The `createTask` rule action as a command (the inbox's "Create review
    * task", the composer's PR URL): a PR URL (or number with `repository`)

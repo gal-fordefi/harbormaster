@@ -212,12 +212,32 @@ describe("automationConditionView", () => {
 });
 
 describe("the shipped default automations", () => {
+  const prCareGuard = [
+    "task.pr != null",
+    'task.pr.role == "author"',
+    "!task.hold",
+    "facts.github.?blocked.orValue(false) != true",
+  ];
   const expected: Record<string, CelOutline | undefined> = {
+    "pr-merged-no-deploy": all(
+      'task.targetEnvironment == "none"',
+      "task.pr != null",
+      'task.pr.role == "author"',
+      '"state" in facts.github',
+      'facts.github.state == "merged"',
+      any(
+        'task.phase == "in-progress"',
+        'task.stage == "in-review"',
+        'task.stage == "approved"',
+        'task.stage == "deploying"',
+      ),
+    ),
     "pr-merged-enter-deploy": all(
       "task.pr != null",
       'task.pr.role == "author"',
       '"state" in facts.github',
       'facts.github.state == "merged"',
+      'task.targetEnvironment != "none"',
       any(
         'task.phase == "in-progress"',
         'task.stage == "in-review"',
@@ -248,6 +268,7 @@ describe("the shipped default automations", () => {
       'facts.github.state != "draft"',
       '!(facts.github.reviewDecision == "changes_requested" && facts.github.changesRequestedOnHead != false)',
       "facts.github.humanFeedbackOnHead != true",
+      "facts.prcare.?ciFailing.orValue(false) != true",
       any(
         "facts.github.reviewRequested == true",
         "facts.github.reviewSubmitted == true",
@@ -260,19 +281,46 @@ describe("the shipped default automations", () => {
       '"state" in facts.github',
       'facts.github.state != "merged"',
       'facts.github.state != "draft"',
+      "facts.prcare.?ciFailing.orValue(false) != true",
       'facts.github.reviewDecision == "approved"',
     ),
+    "suggest-reviewers": all(
+      "task.pr != null",
+      'task.pr.role == "author"',
+      '"state" in facts.github',
+      'facts.github.state == "open"',
+      "facts.github.?reviewersRequested.orValue(true) == false",
+    ),
+    "pr-care-fix-ci": all("event.data.to != null", ...prCareGuard),
+    "pr-care-resolve-conflicts": all("event.data.to != null", ...prCareGuard),
+    "pr-care-review-threads": all("event.data.to != null", ...prCareGuard),
+    "pr-care-ci-back-to-work": all(
+      'task.phase == "waiting"',
+      'task.stage != "deploying"',
+      "facts.prcare.?ciFailing.orValue(false) == true",
+      ...prCareGuard,
+    ),
+    "pr-care-ci-gave-up": all("event.data.to == true", "task != null"),
+    "pr-care-conflicts-gave-up": all("event.data.to == true", "task != null"),
+    "pr-care-threads-gave-up": all("event.data.to == true", "task != null"),
     "deploy-adopt-first-stage": all(
       'task.stage == "deploying"',
       any("task.environment == null", 'task.environment.id == "__production"'),
       "repo != null",
       "size(repo.deployment.environments) > 0",
     ),
+    "deploy-land-target": all(
+      'task.stage == "deploying"',
+      "task.environment != null",
+      'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
+      'facts["version-endpoint"].?targetReached.orValue(false) == true',
+    ),
     "deploy-advance-stage": all(
       'task.stage == "deploying"',
       "task.environment != null",
       'facts["version-endpoint"].?stageId.orValue("") == task.environment.id',
       'facts["version-endpoint"].?next.orValue(null) != null',
+      'facts["version-endpoint"].?targetReached.orValue(false) != true',
     ),
     "deploy-land": all(
       'task.stage == "deploying"',
@@ -291,6 +339,21 @@ describe("the shipped default automations", () => {
       "event.data.to == true",
     ),
     "review-requested-inbox": undefined,
+    "slack-reply-resume": all(
+      'task.stage == "waiting-on-reply"',
+      "event.data.to != null",
+      '"latestReplyIsViewer" in facts.slack',
+      "facts.slack.latestReplyIsViewer == false",
+    ),
+    "harbormaster-error-inbox": undefined,
+    "jira-propose-review": {
+      kind: "leaf",
+      text: "facts.jira.?proposeReview.orValue(false) == true",
+    },
+    "jira-propose-done": {
+      kind: "leaf",
+      text: "facts.jira.?proposeDone.orValue(false) == true",
+    },
   };
 
   const automations = Object.entries(defaultAutomationFiles()).flatMap(

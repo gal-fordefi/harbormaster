@@ -6,6 +6,26 @@
 // stored. Plain types; storage in access/json-inbox-access.ts.
 
 import type { UndoImportResult } from "./import.js";
+import type { JiraApplyResult } from "./jira.js";
+import type { SignAndPushPlan } from "./sign-gate.js";
+import type { SlackPostResult } from "./slack.js";
+
+/** Every inbox button action supported by `CoreCommands.resolveInboxItem`. */
+export const INBOX_BUTTON_ACTIONS = [
+  "openTask",
+  "createTask",
+  "dismiss",
+  "snooze",
+  "showBoard",
+  "undoImport",
+  "openAutomations",
+  "signAndPush",
+  "slackSend",
+  "jiraApply",
+  "requestReviewers",
+] as const;
+
+export type InboxButtonAction = (typeof INBOX_BUTTON_ACTIONS)[number];
 
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
 export interface InboxButton {
@@ -18,16 +38,19 @@ export interface InboxButton {
    * `showBoard`: returns `with.taskIds` (those still on the board) for the frontend to open
    * the board and highlight, WITHOUT resolving the item (its Undo stays available); `undoImport`: runs `undoImport(with.batchId)` and
    * resolves the item (the result comes back as `undo`); `openAutomations`: the frontend
-   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed).
+   * opens the Automations page, WITHOUT resolving the item (it stays until dismissed);
+   * `signAndPush`: returns `signAndPush` (the commit + push line for a terminal pane in the
+   * task's worktree) WITHOUT resolving the item: core never commits, and resolves it once it
+   * sees the pushed commit (docs/pr-ops-port/sign-gate.md);
+   * `slackSend`: posts the Slack draft in `with` (`SlackSendButtonInput`) and resolves the
+   * item (the post comes back as `slackPost`); a failed post rejects and leaves the item
+   * open with the error in its body;
+   * `jiraApply`: runs the approved Jira update (`with` = `JiraApplyInput`) and resolves
+   * the item (the result comes back as `jira`); a failed update leaves it open;
+   * `requestReviewers`: requests reviews on GitHub (`with` = `RequestReviewersButtonInput`)
+   * and resolves the item (the logins come back as `requestedReviewers`).
    */
-  action:
-    | "openTask"
-    | "createTask"
-    | "dismiss"
-    | "snooze"
-    | "showBoard"
-    | "undoImport"
-    | "openAutomations";
+  action: InboxButtonAction;
   with?: Record<string, unknown>;
 }
 
@@ -43,6 +66,8 @@ export interface InboxItem {
   taskId?: string;
   /** Provenance for rule items. */
   ruleId?: string;
+  /** The `inbox` action's `dedupeKey` (engines/inbox-dedupe.ts). */
+  dedupeKey?: string;
   eventId?: string;
   createdAt: string;
   /** Priority tab (default true); a rule sets `priority: false` for Other. */
@@ -109,6 +134,14 @@ export interface ResolveInboxItemResult {
   taskIds?: string[];
   /** `undoImport`: what the undo removed and kept. */
   undo?: UndoImportResult;
+  /** `signAndPush`: what to run in a terminal pane in the task's worktree. */
+  signAndPush?: SignAndPushPlan;
+  /** `slackSend`: the posted Slack message. */
+  slackPost?: SlackPostResult;
+  /** `jiraApply`: what was written to Jira. */
+  jira?: JiraApplyResult;
+  /** `requestReviewers`: the logins and team slugs that were asked. */
+  requestedReviewers?: string[];
 }
 
 /** Resource Access: `<stateDir>/inbox/items.json`. */

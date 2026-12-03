@@ -12,8 +12,10 @@ import {
   CodexSessionsReader,
   CursorChatsReader,
   GithubPrAccess,
+  GithubReviewerAccess,
   HttpVersionAccess,
   ImportHerdrAccess,
+  JiraRestAccess,
   JsonConfigAccess,
   JsonFolderAccess,
   JsonInboxAccess,
@@ -24,8 +26,11 @@ import {
   JsonWorkspaceBindingAccess,
   LocalAddonAccess,
   LocalAutomationsFileAccess,
+  LocalCommitMessageFileAccess,
   LocalEnvironmentProbeAccess,
+  LocalErrorSignalAccess,
   LocalGitRepositoryAccess,
+  LocalGitStagingAccess,
   LocalGitWorktreeAccess,
   LocalLaunchFilesAccess,
   LocalOnboardingProbeAccess,
@@ -35,6 +40,7 @@ import {
   LocalTaskAttachmentAccess,
   PiSessionsReader,
   SessionPresenceAccess,
+  SlackWebAccess,
   timedPullRequestAccess,
   timedWorktreeAccess,
 } from "./access/index.js";
@@ -48,13 +54,16 @@ import type {
   ImportProcessAccess,
   ImportSourceReader,
 } from "./contracts/import.js";
+import type { JiraAccess } from "./contracts/jira.js";
 import { type CoreLogger, noopCoreLogger } from "./contracts/logger.js";
 import type { OnboardingProbeAccess } from "./contracts/onboarding.js";
+import type { ReviewerAccess } from "./contracts/reviewers.js";
 import type {
   Clock,
   IdGenerator,
   ReviewSupportProbeAccess,
 } from "./contracts/services.js";
+import type { SlackAccess } from "./contracts/slack.js";
 import { PiHarnessAdapter } from "./harness/pi-adapter.js";
 import { createHarnessRegistry, HarnessRegistry } from "./harness/registry.js";
 import { CoreManager } from "./manager/core-manager.js";
@@ -81,8 +90,18 @@ export interface CoreOptions {
   ids?: IdGenerator;
   /** Overrides the gh-CLI-backed GitHub access; tests inject a fake `Execute` here instead of `GithubPrAccess()`'s default real `gh`. */
   pullRequests?: PullRequestAccess;
+  /**
+   * Overrides the gh-backed reviewer-suggestion access. Defaults to the real
+   * one only when `pullRequests` is not overridden, so a test with a fake
+   * GitHub never reaches the real `gh` through reviewer suggestions.
+   */
+  reviewers?: ReviewerAccess;
   /** Overrides the HTTPS version-endpoint access; tests inject a fake fetch here instead of `HttpVersionAccess()`'s default real `fetch`. */
   versions?: VersionAccess;
+  /** Overrides the Slack Web API access (default: `SlackWebAccess`, token from the keychain or `HARBORMASTER_SLACK_TOKEN`); tests inject a fake. */
+  slack?: SlackAccess;
+  /** Overrides the Jira Cloud REST access (`JiraRestAccess`); tests inject a fake, `null` turns Jira off. */
+  jira?: JiraAccess | null;
   /** Overrides the Pi harness adapter (presence + messaging capabilities); tests inject a fake presence/capabilities here. Defaults to a `PiHarnessAdapter` on the same state dir and clock. */
   harness?: HarnessAdapter;
   /**
@@ -101,6 +120,12 @@ export interface CoreOptions {
    * absent, core logs nothing.
    */
   logger?: CoreLogger;
+  /**
+   * The host's own log file (the app: `<userData>/logs/main.log`), watched
+   * with its rotated siblings by the `errors` source. Absent: the source
+   * watches only the automations audit log.
+   */
+  appLogFile?: string;
   /** Overrides `doctor`'s machine probes; tests inject fakes. */
   environment?: EnvironmentProbeAccess;
   /** The Pi extension source the host bundles, compared by `doctor`'s `agents.pi-extension` check. */
@@ -169,10 +194,15 @@ export function createCore(options: CoreOptions = {}): Core {
   );
   const scratch = new LocalScratchWorkspaceAccess(paths.scratchDir);
   const pullRequests = timedPullRequestAccess(
-    options.pullRequests ?? new GithubPrAccess(),
+    options.pullRequests ?? new GithubPrAccess(undefined, logger),
     logger,
   );
+  const reviewers =
+    options.reviewers ??
+    (options.pullRequests ? undefined : new GithubReviewerAccess());
   const versions = options.versions ?? new HttpVersionAccess();
+  const jira =
+    options.jira === null ? undefined : (options.jira ?? new JiraRestAccess());
 
   const clock = options.clock ?? new SystemClock();
   const ids = options.ids ?? new UuidGenerator();
@@ -219,7 +249,9 @@ export function createCore(options: CoreOptions = {}): Core {
     scratch,
     launchFiles: new LocalLaunchFilesAccess(paths),
     pullRequests,
+    ...(reviewers ? { reviewers } : {}),
     versions,
+    slack: options.slack ?? new SlackWebAccess(),
     messages,
     harness,
     harnesses,
@@ -234,8 +266,17 @@ export function createCore(options: CoreOptions = {}): Core {
       state: new JsonSourceStateAccess(paths.sourcesDir),
       audit: new JsonlAuditLogAccess(paths.eventsDir),
       addons: new LocalAddonAccess(paths.addonsDir),
+      errors: new LocalErrorSignalAccess({
+        ...(options.appLogFile ? { appLogFile: options.appLogFile } : {}),
+        auditDir: paths.eventsDir,
+      }),
     },
     inbox: new JsonInboxAccess(paths.inboxFile, paths.inboxLockFile),
+    signGate: {
+      staging: new LocalGitStagingAccess(),
+      messages: new LocalCommitMessageFileAccess(paths.commitProposalsDir),
+    },
+    ...(jira ? { jira } : {}),
     onboarding: options.onboarding ?? new LocalOnboardingProbeAccess(),
     logger,
     environment:

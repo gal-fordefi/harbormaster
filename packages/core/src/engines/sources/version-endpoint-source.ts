@@ -14,8 +14,10 @@
 // waits at), `satisfiedStageId` (furthest consecutive hooked stage already
 // deployed, scanning back to the current one — deployments can reach a
 // later environment first), `next` (the stage to enter after it, or null)
-// and `land` (deployed past the last stage). A hookless (manual) stage is
-// a gate the scan never crosses. Per stage (subject
+// and `land` (deployed past the last stage); for a task with a target
+// environment in the pipeline also `targetReached` (the target is at or
+// before the furthest deployed stage). A hookless (manual) stage is a gate
+// the scan never crosses, so a target past one is never reached here. Per stage (subject
 // `repo/<id>/stage/<stage>`, entity `stage`): the deployed `commit` and
 // `version`, refreshed whenever a task needed that stage's document.
 
@@ -135,6 +137,12 @@ async function deploymentFacts(
 ): Promise<Record<string, unknown>> {
   const stages = repo.deployment.environments;
   const current = stages[currentIndex] as AutomationEnvironmentView;
+  const targetIndex = stages.findIndex(
+    (stage) => stage.id === task.targetEnvironment,
+  );
+  // Only a task whose target is in this pipeline gets the fact.
+  const target = (reachedIndex: number) =>
+    targetIndex < 0 ? {} : { targetReached: targetIndex <= reachedIndex };
   // Scan forward through consecutive hooked stages; never past a manual gate.
   let furthest = currentIndex;
   while (
@@ -155,6 +163,7 @@ async function deploymentFacts(
       satisfiedStageId: stage.id,
       next: next ? next.id : null,
       land: !next,
+      ...target(index),
     };
   }
   return {
@@ -162,6 +171,8 @@ async function deploymentFacts(
     satisfiedStageId: null,
     next: null,
     land: false,
+    // A target before the current environment was deployed already.
+    ...target(currentIndex - 1),
   };
 }
 

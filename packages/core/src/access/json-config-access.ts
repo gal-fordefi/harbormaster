@@ -35,6 +35,7 @@ import {
   type ConfigFileError,
   SETTINGS_DESCRIPTION,
 } from "../contracts/settings.js";
+import { COMMIT_POLICIES, type CommitPolicy } from "../contracts/sign-gate.js";
 // Imported for its side-effecting declare-module augmentation of
 // GlobalConfig (codeRoot/branchPrefix) — contracts/workspace.ts owns those
 // fields' types.
@@ -604,6 +605,12 @@ function normalizeRepositories(
         entry.bypassPermissions,
       );
     }
+    if (entry.commitPolicy !== undefined) {
+      config.commitPolicy = normalizeCommitPolicy(
+        `repositories.${repositoryId}.commitPolicy`,
+        entry.commitPolicy,
+      );
+    }
     repositories[repositoryId] = config;
   }
   return repositories;
@@ -683,6 +690,15 @@ function normalizeDeployment(
     if (stage.options !== undefined && stage.hook === undefined) {
       throw new Error(`${stageAt}.options requires a hook`);
     }
+    if (
+      stage.aliases !== undefined &&
+      (!Array.isArray(stage.aliases) ||
+        stage.aliases.some(
+          (alias) => typeof alias !== "string" || !alias.trim(),
+        ))
+    ) {
+      throw new Error(`${stageAt}.aliases must be an array of names`);
+    }
     return {
       id: stage.id,
       label: typeof stage.label === "string" ? stage.label.trim() : stage.id,
@@ -691,6 +707,9 @@ function normalizeDeployment(
       // hotfixDepth) are preserved verbatim: hooks own their own validation.
       ...(stage.options
         ? { options: stage.options as Record<string, unknown> }
+        : {}),
+      ...(stage.aliases
+        ? { aliases: (stage.aliases as string[]).map((alias) => alias.trim()) }
         : {}),
     };
   });
@@ -764,7 +783,29 @@ function normalizeLaunch(value: unknown): GlobalConfig["launch"] | undefined {
       value.bypassPermissions,
     );
   }
+  if (value.commitPolicy !== undefined) {
+    launch.commitPolicy = normalizeCommitPolicy(
+      "launch.commitPolicy",
+      value.commitPolicy,
+    );
+  }
+  if (value.multiLensReview !== undefined) {
+    launch.multiLensReview = normalizeBoolean(
+      "launch.multiLensReview",
+      value.multiLensReview,
+    );
+  }
   return launch;
+}
+
+function normalizeCommitPolicy(at: string, value: unknown): CommitPolicy {
+  if (
+    typeof value !== "string" ||
+    !COMMIT_POLICIES.includes(value as CommitPolicy)
+  ) {
+    throw new Error(`${at} must be one of: ${COMMIT_POLICIES.join(", ")}`);
+  }
+  return value as CommitPolicy;
 }
 
 function normalizeHarnessId(at: string, value: unknown): string {

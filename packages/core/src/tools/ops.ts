@@ -539,6 +539,37 @@ const addonsList: OpDefinition = {
   },
 };
 
+const taskHold: OpDefinition = {
+  name: "task_hold",
+  title:
+    "Put a task on hold (PR care sends no nudges and makes no moves) or release it",
+  inputSchema: {
+    type: "object",
+    properties: { task: { type: "string" }, hold: { type: "boolean" } },
+    required: ["task", "hold"],
+    additionalProperties: false,
+  },
+  async handler(args, commands) {
+    const taskId = str(args, "task");
+    if (!taskId) throw new Error("task is required");
+    const value = args.hold;
+    const hold =
+      value === true || value === "true"
+        ? true
+        : value === false || value === "false"
+          ? false
+          : undefined;
+    if (hold === undefined) throw new Error("hold must be true or false");
+    const task = await commands.setTaskHold(taskId, hold);
+    return {
+      text: hold
+        ? `"${task.title}" is on hold: PR care leaves it alone.`
+        : `"${task.title}" is no longer on hold.`,
+      details: { taskId: task.id, hold: task.hold === true },
+    };
+  },
+};
+
 /** The calling task, or a clear error when the caller is not a task session. */
 function callerTask(caller: ToolCaller, op: string): string {
   if (!caller.taskId) {
@@ -751,6 +782,58 @@ const requestReview: OpDefinition = {
   },
 };
 
+/** A task's target environment as one line: the override, else the PR's tag. */
+export function formatTargetEnvironment(task: Task): string {
+  const override = task.targetEnvironment;
+  const fromPr = task.pr?.targetEnvironment;
+  if (override) {
+    const pr = fromPr && fromPr !== override ? `; the PR says ${fromPr}` : "";
+    return `Task ${task.id}: target environment ${override} (set on the task${pr})`;
+  }
+  if (fromPr) {
+    return `Task ${task.id}: target environment ${fromPr} (from the PR's target-env tag)`;
+  }
+  return `Task ${task.id}: no target environment (deploys through the whole pipeline)`;
+}
+
+const targetEnv: OpDefinition = {
+  name: "target_env",
+  title:
+    "Show, set or clear where a task's deployment ends (its target environment; none = no deployment after merge)",
+  inputSchema: {
+    type: "object",
+    properties: {
+      task: { type: "string" },
+      env: {
+        type: "string",
+        description:
+          "An environment id or alias of the task's repository, production / pre / staging, or none",
+      },
+      clear: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, commands, caller) {
+    const taskId = str(args, "task") ?? callerTask(caller, "target_env");
+    const env = str(args, "env");
+    const clear = args.clear === true || args.clear === "true";
+    if (env && clear) throw new Error("pass env or clear, not both");
+    const task =
+      env || clear
+        ? await commands.setTaskTargetEnvironment(taskId, env ?? null)
+        : await commands.getTask(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return {
+      text: formatTargetEnvironment(task),
+      details: {
+        taskId,
+        targetEnvironment: task.targetEnvironment ?? null,
+        pullRequestTargetEnvironment: task.pr?.targetEnvironment ?? null,
+      },
+    };
+  },
+};
+
 /** One `usage` row as a text line: tokens, `~$` (estimate, labelled), status, task. */
 export function formatUsageLine(row: TaskUsageRow): string {
   const { usage } = row;
@@ -885,6 +968,7 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   automationsEnable,
   automationsCheck,
   addonsList,
+  taskHold,
   doctor,
   openUrl,
   turnBoundary,
@@ -892,6 +976,7 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   hookPresence,
   turnUsage,
   requestReview,
+  targetEnv,
   usageList,
   usageRefresh,
 ];

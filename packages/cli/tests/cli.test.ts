@@ -858,6 +858,23 @@ describe("harbormaster inbox list / resolve, events, automations, addons", () =>
     const usage = io();
     expect(await main(["events", "--bogus", "x"], usage)).toBe(64);
   });
+
+  it("hold puts a task on hold and --off releases it", async () => {
+    const task = await core.commands.createTask({
+      title: "Widget",
+      initialPrompt: "Widget",
+    });
+    const on = io();
+    expect(await main(["hold", task.id], on)).toBe(0);
+    expect(on.out()).toBe('"Widget" is on hold: PR care leaves it alone.\n');
+    expect((await core.commands.getTask(task.id))?.hold).toBe(true);
+    const off = io();
+    expect(await main(["hold", task.id, "--off", "--json"], off)).toBe(0);
+    expect(JSON.parse(off.out())).toEqual({ taskId: task.id, hold: false });
+    expect((await core.commands.getTask(task.id))?.hold).toBeUndefined();
+    expect(await main(["hold"], io())).toBe(64);
+    expect(await main(["hold", task.id, "--bogus"], io())).toBe(64);
+  });
 });
 
 describe("harbormaster automations: the deprecated rules names", () => {
@@ -1362,6 +1379,37 @@ describe("harbormaster open-url / review", () => {
       [{ kind: "user" }, "/plannotator-review"],
       [{ kind: "user" }, "/plannotator-review"],
     ]);
+  });
+});
+
+describe("harbormaster target-env", () => {
+  it("shows, sets (normalizing aliases) and clears the env's task's target environment", async () => {
+    const task = await launch("Deployable");
+    const shown = io({ HARBORMASTER_TASK_ID: task });
+    expect(await main(["target-env"], shown)).toBe(0);
+    expect(shown.out()).toBe(
+      `Task ${task}: no target environment (deploys through the whole pipeline)\n`,
+    );
+    const set = io({ HARBORMASTER_TASK_ID: task });
+    expect(await main(["target-env", "Pre-Prod"], set)).toBe(0);
+    expect(set.out()).toBe(
+      `Task ${task}: target environment pre (set on the task)\n`,
+    );
+    expect((await core.commands.getTask(task))?.targetEnvironment).toBe("pre");
+    const unknown = io({ HARBORMASTER_TASK_ID: task });
+    expect(await main(["target-env", "moon"], unknown)).toBe(1);
+    expect(unknown.err()).toContain('Unknown target environment "moon"');
+    const cleared = io();
+    expect(
+      await main(["target-env", "--clear", "--task", task, "--json"], cleared),
+    ).toBe(0);
+    expect(JSON.parse(cleared.out())).toEqual({
+      taskId: task,
+      targetEnvironment: null,
+      pullRequestTargetEnvironment: null,
+    });
+    expect(await main(["target-env", "none", "--clear"], io())).toBe(64);
+    expect(await main(["target-env"], io())).toBe(64);
   });
 });
 

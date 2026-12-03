@@ -115,7 +115,9 @@ export function assembleInbox(sources: InboxSources): InboxEntry[] {
             ? { key: "D" }
             : button.action === "openTask"
               ? { key: "O" }
-              : {}),
+              : button.action === "signAndPush" && button.with?.edit !== true
+                ? { key: "S" }
+                : {}),
       }),
     );
     const hasDismiss = item.buttons.some((b) => b.action === "dismiss");

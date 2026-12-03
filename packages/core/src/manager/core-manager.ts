@@ -44,6 +44,7 @@ import type {
   DoctorReport,
   EnvironmentProbeAccess,
 } from "../contracts/doctor.js";
+import type { ErrorSignalAccess } from "../contracts/errors.js";
 import type {
   PullRequestAccess,
   PullRequestPreview,
@@ -76,6 +77,8 @@ import type {
 } from "../contracts/import.js";
 import type {
   InboxAccess,
+  InboxButton,
+  InboxButtonAction,
   InboxItem,
   InboxPriorityInput,
   ListInboxOptions,
@@ -83,6 +86,7 @@ import type {
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
 } from "../contracts/inbox.js";
+import type { JiraAccess } from "../contracts/jira.js";
 import type { CoreLogger, CoreOperation } from "../contracts/logger.js";
 import { noopCoreLogger } from "../contracts/logger.js";
 import type {
@@ -133,6 +137,7 @@ import type {
   ProbeOutcome,
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
+import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   Clock,
   ConfigAccess,
@@ -149,11 +154,23 @@ import type {
   TaskStateAccess,
   WorkspaceBindingAccess,
 } from "../contracts/services.js";
-import type {
-  SettingsHarnessOption,
-  SettingsPatch,
-  SettingsSnapshot,
+import {
+  DEFAULT_LAUNCH_MULTI_LENS_REVIEW,
+  type SettingsHarnessOption,
+  type SettingsPatch,
+  type SettingsSnapshot,
 } from "../contracts/settings.js";
+import type {
+  CommitMessageFileAccess,
+  GitStagingAccess,
+  ProposeCommitInput,
+  ProposeCommitResult,
+} from "../contracts/sign-gate.js";
+import type {
+  SlackAccess,
+  SlackDraftInput,
+  SlackDraftResult,
+} from "../contracts/slack.js";
 import type {
   BoardView,
   ChangeTaskTypeOptions,
@@ -203,6 +220,7 @@ import {
   isTransientError,
 } from "../engines/connectivity.js";
 import { environmentsOf } from "../engines/deployment.js";
+import { inboxDedupeHold } from "../engines/inbox-dedupe.js";
 import { applyInboxPriorityFilter } from "../engines/inbox-priority.js";
 import { buildLaunchKickoffPrompt } from "../engines/launch-kickoff.js";
 import {
@@ -241,6 +259,7 @@ import {
   reviewSupportFor,
 } from "../engines/review-support.js";
 import { shouldWatchSessionFile } from "../engines/session-file-check.js";
+import { resolveCommitPolicy } from "../engines/sign-gate.js";
 import { builtinSources } from "../engines/sources/index.js";
 import {
   describeStageOption,
@@ -249,6 +268,7 @@ import {
   type StageBehaviorEnterResult,
   type StageRecord,
 } from "../engines/stage-behaviors.js";
+import { pullRequestTargetEnvironment } from "../engines/target-environment.js";
 import {
   atMaxDepth,
   childLaunchRefusal,
@@ -310,11 +330,17 @@ import {
 } from "./automations-runtime.js";
 import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
+import { JiraRuntime } from "./jira-runtime.js";
+import { setTaskHold } from "./pr-care-runtime.js";
+import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
   SettingsRuntime,
   type SettingsSourceListing,
 } from "./settings-runtime.js";
+import { SignGateRuntime } from "./sign-gate-runtime.js";
+import { SlackRuntime } from "./slack-runtime.js";
+import { TargetEnvironmentRuntime } from "./target-environment-runtime.js";
 import { UsageRuntime } from "./usage-runtime.js";
 
 export interface CoreManagerDependencies {
@@ -333,6 +359,8 @@ export interface CoreManagerDependencies {
   /** Prompt files and plugin dirs launches leave for the agent; removed on Done and delete (`createCore` supplies it). */
   launchFiles?: LaunchFilesAccess;
   pullRequests: PullRequestAccess;
+  /** GitHub reads behind reviewer suggestions and the `requestReviewers` button (docs/pr-ops-port/reviewers.md); absent = no suggestions. */
+  reviewers?: ReviewerAccess;
   versions: VersionAccess;
   /**
    * Task-messaging storage (log, doorbell, attachment copies). Optional so
@@ -373,9 +401,17 @@ export interface CoreManagerDependencies {
     state: SourceStateAccess;
     audit: AuditLogAccess;
     addons?: AddonAccess;
+    /** Harbormaster's own logs for the `errors` source (none: it reports nothing). */
+    errors?: ErrorSignalAccess;
   };
   /** Persisted inbox; inbox commands throw "inbox is not configured" without it. */
   inbox?: InboxAccess;
+  /** The Sign & Push gate's git reads and message files (docs/pr-ops-port/sign-gate.md); `proposeCommit` throws without them. */
+  signGate?: { staging: GitStagingAccess; messages: CommitMessageFileAccess };
+  /** Slack Web API (the slack source, the Slack outbox's Send); without it Send fails and the source stays quiet. */
+  slack?: SlackAccess;
+  /** Jira Cloud REST (the `jira` source, `jiraApply`); absent = no Jira in this host. */
+  jira?: JiraAccess;
   /** The first-run wizard's machine probes; onboarding commands throw "onboarding is not configured" without it. */
   onboarding?: OnboardingProbeAccess;
   /** Operation log (`[core:<scope>]` lines); silent without it. */
@@ -527,6 +563,10 @@ export class CoreManager implements CoreCommands {
 
   /** The automations engine's tick/check/list workflow (see manager/automations-runtime.ts). */
   private readonly rules: AutomationsRuntime | undefined;
+  /** The Jira bridge: `jiraApply`, `Task.jira` sync (see manager/jira-runtime.ts). */
+  private readonly jira: JiraRuntime;
+  /** Reviewer suggestions and requests (see manager/reviewers-runtime.ts). */
+  private readonly reviewerSuggestions: ReviewersRuntime;
   /** Operation log (see contracts/logger.ts). */
   private readonly log: CoreLogger;
   /** `new` session launches waiting for their session file (see session-file-watch.ts). */
@@ -537,6 +577,12 @@ export class CoreManager implements CoreCommands {
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
   private readonly importer: ImportRuntime;
+  /** The Human Sign & Push gate (see sign-gate-runtime.ts). */
+  private readonly signGate: SignGateRuntime | undefined;
+  /** The approval-gated Slack outbox (see slack-runtime.ts, docs/pr-ops-port/slack.md). */
+  private readonly slackOutbox: SlackRuntime;
+  /** Per-task target environment overrides (see target-environment-runtime.ts). */
+  private readonly targets: TargetEnvironmentRuntime;
   /** Tasks the running refresh observes (for its completion line). */
   private refreshTaskCount = 0;
   /** Last logged safe-Done cleanup refusal per task (log dedupe). */
@@ -572,6 +618,12 @@ export class CoreManager implements CoreCommands {
       bindingFor: (taskId) => deps.bindings.getBindingForTask(taskId),
       publish: (task) => this.publishTaskChange(task),
     });
+    this.targets = new TargetEnvironmentRuntime({
+      tasks: deps.tasks,
+      config: deps.config,
+      clock: deps.clock,
+      publish: (task) => this.publishTaskChange(task),
+    });
     this.settings = new SettingsRuntime({
       config: deps.config,
       events: deps.events,
@@ -581,6 +633,24 @@ export class CoreManager implements CoreCommands {
       sources: () => this.settingsSources(),
       ...(deps.onboarding ? { folders: deps.onboarding } : {}),
     });
+    this.signGate =
+      deps.signGate && deps.inbox
+        ? new SignGateRuntime({
+            tasks: deps.tasks,
+            bindings: deps.bindings,
+            config: deps.config,
+            staging: deps.signGate.staging,
+            messages: deps.signGate.messages,
+            inbox: {
+              list: () => this.requireInbox().list(),
+              add: (fields) => this.addInboxItem(fields),
+              resolve: (itemId, resolvedBy) =>
+                this.markInboxItemResolved(itemId, resolvedBy),
+            },
+            logger: this.log,
+            enterReview: (task) => this.enterReviewStage(task),
+          })
+        : undefined;
     this.importer = new ImportRuntime({
       readers: deps.importReaders ?? [],
       ...(deps.importProcesses ? { processes: deps.importProcesses } : {}),
@@ -642,6 +712,38 @@ export class CoreManager implements CoreCommands {
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
+    this.slackOutbox = new SlackRuntime({
+      ...(deps.slack ? { slack: deps.slack } : {}),
+      getTask: (taskId) => deps.tasks.getTask(taskId),
+      addInboxItem: (fields) => this.addInboxItem(fields),
+      updateInboxItem: async (id, patch) => {
+        const updated = await this.requireInbox().update(id, patch);
+        this.deps.events.emit("inbox-changed", {});
+        return updated;
+      },
+      ...(deps.rules ? { audit: deps.rules.audit } : {}),
+      ids: deps.ids,
+      now: () => deps.clock.now(),
+      logger: this.log,
+    });
+    this.jira = new JiraRuntime({
+      ...(deps.jira ? { jira: deps.jira } : {}),
+      config: deps.config,
+      tasks: deps.tasks,
+      ...(deps.rules
+        ? { sourceState: deps.rules.state, audit: deps.rules.audit }
+        : {}),
+      now: () => deps.clock.now(),
+      logger: this.log,
+    });
+    const jiraServices = this.jira.services();
+    this.reviewerSuggestions = new ReviewersRuntime({
+      ...(deps.reviewers ? { access: deps.reviewers } : {}),
+      config: () => deps.config.load(),
+      listInbox: () => this.requireInbox().list(),
+      addInboxItem: (fields) => this.addInboxItem(fields),
+      logger: this.log,
+    });
     this.rules = deps.rules
       ? new AutomationsRuntime({
           automations: deps.rules.files,
@@ -691,12 +793,22 @@ export class CoreManager implements CoreCommands {
                       Promise.resolve([]),
                   }
                 : {}),
+              ...(deps.reviewers
+                ? {
+                    searchReviewRequests: () =>
+                      deps.reviewers?.searchReviewRequests() ??
+                      Promise.resolve([]),
+                  }
+                : {}),
             },
             http: { fetchText: (url) => deps.versions.fetchText(url) },
             tasks: {
               agent: (taskId) => this.agentActivity(taskId),
               worktreeDirty: async (taskId) => this.worktreeDirtyFact(taskId),
             },
+            ...(deps.slack ? { slack: deps.slack } : {}),
+            ...(deps.rules.errors ? { errors: deps.rules.errors } : {}),
+            ...(jiraServices ? { jira: jiraServices } : {}),
           },
         })
       : undefined;
@@ -2972,6 +3084,10 @@ export class CoreManager implements CoreCommands {
       : 1;
     const kickoff = buildLaunchKickoffPrompt({
       hasRepository,
+      commitPolicy: resolveCommitPolicy({
+        repository: repo ? config.repositories?.[repo.id] : undefined,
+        config,
+      }),
       ...(atMaxDepth(launchedDepth, maxNestingDepth)
         ? { atMaxNestingDepth: maxNestingDepth }
         : {}),
@@ -2988,6 +3104,9 @@ export class CoreManager implements CoreCommands {
         ? { parent: { title: parentTask.title, id: parentTask.id } }
         : {}),
       ...(dependencyBranch ? { dependencyBranch } : {}),
+      ...((config.launch?.multiLensReview ?? DEFAULT_LAUNCH_MULTI_LENS_REVIEW)
+        ? { multiLensReview: true }
+        : {}),
     });
     const prompt = await this.adoptAttachments(
       id,
@@ -3145,6 +3264,24 @@ export class CoreManager implements CoreCommands {
     return next;
   }
 
+  setTaskTargetEnvironment(
+    taskId: string,
+    target: string | null,
+  ): Promise<Task> {
+    return this.targets.set(taskId, target);
+  }
+
+  async setTaskHold(taskId: string, hold: boolean): Promise<Task> {
+    const task = await setTaskHold(
+      this.deps.tasks,
+      taskId,
+      hold,
+      this.deps.clock.now(),
+    );
+    await this.publishTaskChange(task);
+    return task;
+  }
+
   async listDescendants(taskId: string): Promise<Task[]> {
     const tasks = await this.deps.tasks.listTasks();
     return descendantsOf(taskId, childrenIndex(tasks));
@@ -3271,6 +3408,8 @@ export class CoreManager implements CoreCommands {
     // Worktree dirtiness, once per tick for every reader (the rules'
     // `worktree.dirty` fact, the app's "Ready to review" hint), rules on or
     // off; bounded so a slow repository cannot stretch the tick.
+    // Signed & pushed proposals enter review before automations read the board.
+    await this.signGate?.sweep();
     const liveTasks = await this.deps.tasks.listTasks();
     await this.refreshWorktreeStatus(liveTasks, bindingFor);
 
@@ -3294,6 +3433,9 @@ export class CoreManager implements CoreCommands {
         else warnings.push(failure);
       }
       if (result.changed) changed = true;
+    }
+    if (await this.jira.syncTaskIssues(await this.deps.tasks.listTasks())) {
+      changed = true;
     }
 
     if (
@@ -3567,7 +3709,22 @@ export class CoreManager implements CoreCommands {
       move: (task, move, protectedPaths, warnings) =>
         this.executeAutomationMove(task, move, protectedPaths, warnings),
       inbox: async (input, provenance) => {
+        const dedupeKey =
+          typeof input.dedupeKey === "string" && input.dedupeKey.trim()
+            ? input.dedupeKey.trim()
+            : undefined;
+        const held = dedupeKey
+          ? inboxDedupeHold(await this.requireInbox().list(), dedupeKey)
+          : undefined;
+        if (held) {
+          return {
+            outcome: "skipped",
+            detail: held.detail,
+            reason: held.reason,
+          };
+        }
         const item = await this.addInboxItem({
+          ...(dedupeKey ? { dedupeKey } : {}),
           kind: "rule",
           ...(provenance.source ? { source: provenance.source } : {}),
           ...(input.priority === false || String(input.priority) === "false"
@@ -3604,6 +3761,8 @@ export class CoreManager implements CoreCommands {
         });
         return { outcome: "applied", detail: result.message.id };
       },
+      suggestReviewers: (task, input, provenance) =>
+        this.reviewerSuggestions.suggest(task, input, provenance),
     };
   }
 
@@ -5493,9 +5652,6 @@ export class CoreManager implements CoreCommands {
       throw new Error(`Inbox item ${itemId} has no button ${options.buttonId}`);
     }
     const now = this.deps.clock.now();
-    let taskId: string | undefined;
-    let taskIds: string[] | undefined;
-    let undo: UndoImportResult | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5508,50 +5664,11 @@ export class CoreManager implements CoreCommands {
       this.deps.events.emit("inbox-changed", {});
       return { item: item ?? existing };
     }
-    if (button?.action === "snooze") {
-      const until =
-        typeof button.with?.until === "string"
-          ? button.with.until
-          : new Date(now.getTime() + 60 * 60_000).toISOString();
-      const item = await inbox.update(itemId, (current) => ({
-        ...current,
-        snoozedUntil: until,
-      }));
-      this.deps.events.emit("inbox-changed", {});
-      return { item: item ?? existing };
-    }
-    if (button?.action === "createTask") {
-      const task = await this.createTaskFromAction(
-        (button.with ?? {}) as unknown as CreateTaskActionInput,
-      );
-      taskId = task.id;
-    } else if (button?.action === "openTask") {
-      taskId =
-        typeof button.with?.taskId === "string"
-          ? button.with.taskId
-          : existing.taskId;
-    } else if (button?.action === "showBoard") {
-      const wanted = Array.isArray(button.with?.taskIds)
-        ? (button.with.taskIds as unknown[]).filter(
-            (value): value is string => typeof value === "string",
-          )
-        : [];
-      const present = new Set(
-        (await this.deps.tasks.listTasks()).map((task) => task.id),
-      );
-      taskIds = wanted.filter((id) => present.has(id));
-      // Looking at the imported tasks must not take Undo away (docs/import.md
-      // I10): the summary item stays open until Undo, Dismiss, or an undo
-      // from elsewhere resolves it.
-      return { item: existing, taskIds };
-    } else if (button?.action === "openAutomations") {
-      // Only navigation: the item stays until the user dismisses it.
-      return { item: existing };
-    } else if (button?.action === "undoImport") {
-      if (typeof button.with?.batchId !== "string") {
-        throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
-      }
-      undo = await this.undoImport(button.with.batchId);
+    const outcome = button
+      ? await this.inboxButtonHandlers()[button.action](existing, button, now)
+      : {};
+    if (outcome.keepOpen) {
+      return { item: outcome.item ?? existing, ...outcome.extra };
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5559,12 +5676,108 @@ export class CoreManager implements CoreCommands {
       ...(button ? { resolvedBy: button.id } : {}),
     }));
     this.deps.events.emit("inbox-changed", {});
+    return { item: item ?? existing, ...outcome.extra };
+  }
+
+  /** Exhaustive per-action handler table for `resolveInboxItem`. */
+  private inboxButtonHandlers(): Record<
+    InboxButtonAction,
+    (
+      existing: InboxItem,
+      button: InboxButton,
+      now: Date,
+    ) => Promise<{
+      keepOpen?: boolean;
+      item?: InboxItem;
+      extra?: Partial<Omit<ResolveInboxItemResult, "item">>;
+    }>
+  > {
     return {
-      item: item ?? existing,
-      ...(taskId ? { taskId } : {}),
-      ...(taskIds ? { taskIds } : {}),
-      ...(undo ? { undo } : {}),
+      dismiss: async () => ({}),
+      snooze: async (existing, button, now) => {
+        const until =
+          typeof button.with?.until === "string"
+            ? button.with.until
+            : new Date(now.getTime() + 60 * 60_000).toISOString();
+        const item = await this.requireInbox().update(
+          existing.id,
+          (current) => ({
+            ...current,
+            snoozedUntil: until,
+          }),
+        );
+        this.deps.events.emit("inbox-changed", {});
+        return { keepOpen: true, item: item ?? existing };
+      },
+      createTask: async (_existing, button) => {
+        const task = await this.createTaskFromAction(
+          (button.with ?? {}) as unknown as CreateTaskActionInput,
+        );
+        return { extra: { taskId: task.id } };
+      },
+      openTask: async (existing, button) => {
+        const taskId =
+          typeof button.with?.taskId === "string"
+            ? button.with.taskId
+            : existing.taskId;
+        return { extra: taskId ? { taskId } : {} };
+      },
+      showBoard: async (_existing, button) => {
+        const wanted = Array.isArray(button.with?.taskIds)
+          ? (button.with.taskIds as unknown[]).filter(
+              (value): value is string => typeof value === "string",
+            )
+          : [];
+        const present = new Set(
+          (await this.deps.tasks.listTasks()).map((task) => task.id),
+        );
+        // Looking at the imported tasks must not take Undo away (docs/import.md
+        // I10): the summary item stays open until Undo, Dismiss, or an undo
+        // from elsewhere resolves it.
+        return {
+          keepOpen: true,
+          extra: { taskIds: wanted.filter((id) => present.has(id)) },
+        };
+      },
+      openAutomations: async () => ({
+        // Only navigation: the item stays until the user dismisses it.
+        keepOpen: true,
+      }),
+      signAndPush: async (existing, button) => {
+        // Never commits: the frontend runs the plan in the user's pane, and
+        // the refresh sweep resolves the item once the push shows up.
+        if (!this.signGate) throw new Error("sign & push is not configured");
+        return {
+          keepOpen: true,
+          extra: { signAndPush: await this.signGate.plan(existing, button) },
+        };
+      },
+      undoImport: async (existing, button) => {
+        if (typeof button.with?.batchId !== "string") {
+          throw new Error(
+            `Inbox item ${existing.id}: undoImport needs a batchId`,
+          );
+        }
+        return { extra: { undo: await this.undoImport(button.with.batchId) } };
+      },
+      slackSend: async (existing, button) => ({
+        extra: { slackPost: await this.slackOutbox.send(existing, button) },
+      }),
+      jiraApply: async (existing, button) => ({
+        extra: { jira: await this.jira.apply(existing, button) },
+      }),
+      requestReviewers: async (_existing, button) => ({
+        extra: {
+          requestedReviewers: await this.reviewerSuggestions.request(
+            button.with,
+          ),
+        },
+      }),
     };
+  }
+
+  async draftSlackReply(input: SlackDraftInput): Promise<SlackDraftResult> {
+    return this.slackOutbox.draft(input);
   }
 
   async evaluateInboxPriority(items: InboxPriorityInput[]): Promise<boolean[]> {
@@ -5584,6 +5797,47 @@ export class CoreManager implements CoreCommands {
       const task = tasks.get(entry.taskId);
       return !!task && task.phase !== "done";
     });
+  }
+
+  /** Mark an open inbox item resolved without a button press (sign gate). */
+  private async markInboxItemResolved(
+    itemId: string,
+    resolvedBy?: string,
+  ): Promise<void> {
+    const now = this.deps.clock.now().toISOString();
+    await this.requireInbox().update(itemId, (current) =>
+      current.resolvedAt
+        ? current
+        : {
+            ...current,
+            resolvedAt: now,
+            ...(resolvedBy ? { resolvedBy } : {}),
+          },
+    );
+    this.deps.events.emit("inbox-changed", {});
+  }
+
+  /**
+   * After a signed push: the task's type's review stage with its on-entry
+   * action (push + open or reuse the draft PR), as an automation's move.
+   */
+  private async enterReviewStage(task: Task): Promise<void> {
+    const stage = findTaskType(
+      this.loadedTypes ?? builtinTaskTypes(),
+      task.type,
+    )?.stages.find((candidate) => candidate.behavior === "review");
+    if (!stage) return;
+    await this.moveTaskCore(task.id, stage.id, { enter: true }, false);
+  }
+
+  proposeCommit(
+    taskId: string,
+    input: ProposeCommitInput,
+  ): Promise<ProposeCommitResult> {
+    if (!this.signGate) {
+      return Promise.reject(new Error("sign & push is not configured"));
+    }
+    return this.signGate.propose(taskId, input);
   }
 
   /** Append an inbox item (rules' `inbox` action). */
@@ -6232,6 +6486,7 @@ function toTaskPullRequest(
         : status.isDraft
           ? "draft"
           : "open";
+  const targetEnvironment = pullRequestTargetEnvironment(status);
   return {
     number: status.number,
     url: status.url,
@@ -6256,6 +6511,7 @@ function toTaskPullRequest(
         }
       : {}),
     ...(role ? { role } : {}),
+    ...(targetEnvironment ? { targetEnvironment } : {}),
   };
 }
 
@@ -6280,7 +6536,8 @@ function prEquals(a: TaskPullRequest | undefined, b: TaskPullRequest): boolean {
     a.headRefOid === b.headRefOid &&
     a.mergeCommit?.oid === b.mergeCommit?.oid &&
     a.mergeCommit?.targetBranch === b.mergeCommit?.targetBranch &&
-    a.role === b.role
+    a.role === b.role &&
+    a.targetEnvironment === b.targetEnvironment
   );
 }
 

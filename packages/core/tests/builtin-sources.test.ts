@@ -10,7 +10,10 @@ import type {
 } from "../src/contracts/automations.js";
 import type { Task } from "../src/contracts/model.js";
 import { diffSnapshots } from "../src/engines/automations/snapshot-diff.js";
-import { toAutomationTaskView } from "../src/engines/automations/views.js";
+import {
+  toAutomationTaskView,
+  toAutomationTaskViewIn,
+} from "../src/engines/automations/views.js";
 import { parseDeployedVersion } from "../src/engines/deployment.js";
 import {
   githubSource,
@@ -258,9 +261,139 @@ describe("version-endpoint source snapshots", () => {
     ]);
     expect(ctx.warnings).toEqual(["Permit bug: ECONNRESET"]);
   });
+
+  describe("targetReached, for a task with a target environment", () => {
+    const PRE = stage({ url: "https://pre.example/version" });
+    const PROD: AutomationEnvironmentView = {
+      id: "prod",
+      label: "Production",
+      hook: "version-endpoint",
+      options: { url: "https://prod.example/version" },
+    };
+    const GATE: AutomationEnvironmentView = {
+      id: "approval",
+      label: "Approval",
+      options: {},
+    };
+    async function factsFor(
+      overrides: Partial<Task>,
+      environments: AutomationEnvironmentView[],
+      deployed: string[],
+    ) {
+      const ctx = sourceContext([], {
+        tasks: [
+          toAutomationTaskViewIn(
+            task(overrides),
+            environments.map(({ id, label }) => ({ id, label })),
+          ),
+        ],
+        repositories: [{ id: REPO, deployment: { environments } }],
+      });
+      ctx.services.github.containsCommit = async (_r, _a, d) =>
+        deployed.includes(d);
+      const snapshots = (await versionEndpointSource.snapshot?.(ctx)) ?? [];
+      return snapshots.find((entry) => entry.subject === "task/t1")?.facts;
+    }
+
+    it("true once the target has the merge (deployed at or past it), false before", async () => {
+      expect(
+        await factsFor({ targetEnvironment: "pre" }, [PRE, PROD], ["1111111"]),
+      ).toEqual({
+        stageId: "pre",
+        satisfiedStageId: "pre",
+        next: "prod",
+        land: false,
+        targetReached: true,
+      });
+      expect(
+        await factsFor(
+          { targetEnvironment: "production" },
+          [PRE, PROD],
+          ["1111111"],
+        ),
+      ).toMatchObject({ satisfiedStageId: "pre", targetReached: false });
+      expect(
+        await factsFor({ targetEnvironment: "prod" }, [PRE, PROD], []),
+      ).toMatchObject({ satisfiedStageId: null, targetReached: false });
+    });
+
+    it("true for a target behind the environment the task waits at", async () => {
+      expect(
+        await factsFor(
+          {
+            targetEnvironment: "pre",
+            environment: { id: "prod", label: "Production" },
+          },
+          [PRE, PROD],
+          [],
+        ),
+      ).toMatchObject({
+        stageId: "prod",
+        satisfiedStageId: null,
+        targetReached: true,
+      });
+    });
+
+    it("never past a manual gate, even when the target beyond it has the merge", async () => {
+      expect(
+        await factsFor(
+          { targetEnvironment: "prod" },
+          [PRE, GATE, PROD],
+          ["1111111", "2222222"],
+        ),
+      ).toEqual({
+        stageId: "pre",
+        satisfiedStageId: "pre",
+        next: "approval",
+        land: false,
+        targetReached: false,
+      });
+    });
+
+    it("absent without a target, or for none / a target outside the pipeline", async () => {
+      for (const targetEnvironment of [undefined, "none", "qa"]) {
+        const facts = await factsFor(
+          targetEnvironment ? { targetEnvironment } : {},
+          [PRE, PROD],
+          ["1111111"],
+        );
+        expect(facts).not.toHaveProperty("targetReached");
+      }
+    });
+  });
 });
 
 describe("github source", () => {
+  it("targetEnvironment: the PR body's target-env tag, else a target-env label, normalized; null when absent", () => {
+    const base = {
+      number: 7,
+      url: "u",
+      state: "MERGED" as const,
+      isDraft: false,
+      reviewRequested: false,
+      reviewSubmitted: false,
+    };
+    expect(
+      pullRequestFacts({ ...base, body: "x\nTarget-Env: Prod\n" })
+        .targetEnvironment,
+    ).toBe("production");
+    expect(
+      pullRequestFacts({ ...base, labels: ["target-env:non-prod"] })
+        .targetEnvironment,
+    ).toBe("staging");
+    expect(
+      pullRequestFacts({
+        ...base,
+        body: "target-env: none",
+        labels: ["target-env:pre"],
+      }).targetEnvironment,
+    ).toBe("none");
+    expect(
+      pullRequestFacts({ ...base, body: "no tag", labels: ["bug"] })
+        .targetEnvironment,
+    ).toBeNull();
+  });
+
   it("maps an observed PR to diffable facts (absent values null)", () => {
     expect(
       pullRequestFacts({
@@ -284,6 +417,7 @@ describe("github source", () => {
       humanFeedbackOnHead: null,
       reviewRequested: true,
       reviewSubmitted: false,
+      reviewersRequested: true,
       headSha: "h",
       merged: false,
       mergedAt: null,
@@ -296,7 +430,50 @@ describe("github source", () => {
       lastReviewerActivityAt: null,
       author: null,
       viewerIsAuthor: false,
+      targetEnvironment: null,
+      mergeable: null,
+      failingChecks: null,
+      failingRunIds: null,
+      unresolvedThreadsUntouched: null,
+      blocked: null,
     });
+  });
+
+  it("maps the PR care facts: mergeable, failing checks, untouched threads, blocked", () => {
+    const base = {
+      number: 7,
+      url: "u",
+      state: "OPEN" as const,
+      isDraft: false,
+      reviewDecision: null,
+      reviewRequested: false,
+      reviewSubmitted: false,
+    };
+    expect(
+      pullRequestFacts({
+        ...base,
+        title: "Fix the thing",
+        body: "Blocked on #12 landing first.",
+        mergeable: "conflicting",
+        failingChecks: ["lint", "test"],
+        failingRunIds: ["42"],
+        unresolvedThreadsUntouched: 1,
+      }),
+    ).toMatchObject({
+      mergeable: "conflicting",
+      failingChecks: ["lint", "test"],
+      failingRunIds: ["42"],
+      unresolvedThreadsUntouched: 1,
+      blocked: true,
+    });
+    expect(pullRequestFacts({ ...base, title: "Fix", body: "" })).toMatchObject(
+      { blocked: false },
+    );
+    expect(
+      pullRequestFacts({ ...base, title: "Fix", body: "HOLD: wait" }, [
+        "^hold:",
+      ]),
+    ).toMatchObject({ blocked: true });
   });
 
   it("reports observed tasks, keeps unobserved known ones stale, and drops tasks without a PR", async () => {
@@ -387,6 +564,109 @@ describe("github source", () => {
     await githubSource.snapshot?.(make("2026-01-01T00:06:00Z", first));
     expect(search).toHaveBeenCalledTimes(2);
   });
+
+  it("enriched review requests: how you were asked as facts, filtered by the reviewRequests* settings", async () => {
+    const hit = (number: number, overrides: Record<string, unknown> = {}) => ({
+      repository: "github.com/acme/api",
+      number,
+      url: `https://github.com/acme/api/pull/${number}`,
+      title: `PR ${number}`,
+      author: "bob",
+      updatedAt: "2026-01-09T00:00:00Z",
+      createdAt: "2026-01-08T00:00:00Z",
+      isDraft: false,
+      requestedDirectly: true,
+      requestedAsCodeOwner: false,
+      teamSlugs: [],
+      viewerHasReviewed: false,
+      viewerReviewedHead: false,
+      approvedByOthers: false,
+      othersReviewedHead: false,
+      ...overrides,
+    });
+    const searchReviewRequests = vi.fn(async () => [
+      hit(1),
+      hit(2, { isDraft: true }),
+      hit(3, { viewerHasReviewed: true, viewerReviewedHead: true }),
+      hit(4, { updatedAt: "2025-12-01T00:00:00Z" }),
+      hit(5, { requestedDirectly: false, teamSlugs: ["web"] }),
+      hit(6, {
+        requestedDirectly: false,
+        teamSlugs: ["web"],
+        approvedByOthers: true,
+      }),
+    ]);
+    const searchPullRequests = vi.fn(async () => []);
+    const numbers = async (settings: Record<string, unknown>) => {
+      const ctx = sourceContext([], {
+        settings: { watchReviewRequests: true, ...settings },
+        now: () => new Date("2026-01-10T00:00:00Z"),
+      });
+      ctx.services.github.searchPullRequests = searchPullRequests;
+      ctx.services.github.searchReviewRequests = searchReviewRequests;
+      return ((await githubSource.snapshot?.(ctx)) ?? []).map(
+        (snapshot) => snapshot.facts.number,
+      );
+    };
+
+    expect(await numbers({})).toEqual([1, 5]);
+    expect(await numbers({ reviewRequestsSkipTeamOnly: true })).toEqual([1]);
+    expect(
+      await numbers({
+        reviewRequestsSkipDrafts: false,
+        reviewRequestsSkipReviewed: false,
+        reviewRequestsSkipTeamWhenReviewed: false,
+        reviewRequestsMaxAgeDays: 0,
+      }),
+    ).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(searchPullRequests).not.toHaveBeenCalled();
+
+    const ctx = sourceContext([], {
+      settings: { watchReviewRequests: true },
+      now: () => new Date("2026-01-10T00:00:00Z"),
+    });
+    ctx.services.github.searchPullRequests = searchPullRequests;
+    ctx.services.github.searchReviewRequests = async () => [
+      hit(5, { requestedDirectly: false, teamSlugs: ["web"] }),
+    ];
+    expect((await githubSource.snapshot?.(ctx))?.[0]?.facts).toEqual({
+      repository: "github.com/acme/api",
+      number: 5,
+      url: "https://github.com/acme/api/pull/5",
+      title: "PR 5",
+      author: "bob",
+      isDraft: false,
+      createdAt: "2026-01-08T00:00:00Z",
+      requestedDirectly: false,
+      requestedAsCodeOwner: false,
+      teamSlugs: ["web"],
+      viewerHasReviewed: false,
+      viewerReviewedHead: false,
+    });
+  });
+
+  it("reviewersRequested: true once anyone is requested or a human reviewed (bot reviews don't count)", () => {
+    const facts = (overrides: Record<string, unknown>) =>
+      pullRequestFacts({
+        number: 1,
+        url: "u",
+        state: "OPEN",
+        isDraft: false,
+        reviewRequested: false,
+        reviewSubmitted: false,
+        ...overrides,
+      } as never).reviewersRequested;
+    expect(facts({})).toBe(false);
+    expect(facts({ reviewRequested: true })).toBe(true);
+    expect(facts({ reviewSubmitted: true, humanReviewSubmitted: false })).toBe(
+      false,
+    );
+    expect(facts({ reviewSubmitted: true, humanReviewSubmitted: true })).toBe(
+      true,
+    );
+    // An older status without the human split falls back to any review.
+    expect(facts({ reviewSubmitted: true })).toBe(true);
+  });
 });
 
 describe("harbormaster source (the board itself)", () => {
@@ -412,6 +692,32 @@ describe("harbormaster source (the board itself)", () => {
     expect(deploying?.facts).not.toHaveProperty("state");
     expect(deploying?.facts).not.toHaveProperty("awaitingKind");
     expect(deploying?.facts).not.toHaveProperty("stageId");
+    expect(deploying?.facts).not.toHaveProperty("targetEnvironment");
+  });
+
+  it("a target environment is a fact, so setting or clearing it is a targetEnvironmentChanged event", async () => {
+    const ctx = (targetEnvironment?: string) =>
+      sourceContext([], {
+        tasks: [
+          toAutomationTaskViewIn(
+            task(targetEnvironment ? { targetEnvironment } : {}),
+            [{ id: "pre", label: "Preprod deploy" }],
+          ),
+        ],
+      });
+    const before = (await harbormasterSource.snapshot?.(ctx())) ?? [];
+    const after = (await harbormasterSource.snapshot?.(ctx("pre-prod"))) ?? [];
+    expect(after[0]?.facts).toMatchObject({ targetEnvironment: "pre" });
+    let id = 0;
+    const base = diffSnapshots("harbormaster", {}, before, "t", () =>
+      String(++id),
+    );
+    const diff = diffSnapshots("harbormaster", base.subjects, after, "t", () =>
+      String(++id),
+    );
+    expect(diff.events.map((event) => [event.type, event.data])).toEqual([
+      ["harbormaster.task.targetEnvironmentChanged", { from: null, to: "pre" }],
+    ]);
   });
 
   it("every move becomes a phaseChanged / stageChanged / typeChanged / outcomeChanged / environmentChanged event", async () => {

@@ -50,6 +50,7 @@ describe("tool catalog", () => {
     const names = TOOL_CATALOG.map((tool) => tool.name);
     expect(names).toEqual([
       "report_status",
+      "propose_commit",
       "launch_task",
       "review_pull_request",
       "subtask_status",
@@ -61,6 +62,7 @@ describe("tool catalog", () => {
       "import_undo",
       "resume_list",
       "resume_session",
+      "slack_draft",
     ]);
     for (const tool of TOOL_CATALOG) {
       expect(tool.inputSchema.type).toBe("object");

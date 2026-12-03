@@ -138,6 +138,7 @@ import {
 import {
   githubHostsFromRepositoryIds,
   isAllowedExternalUrl,
+  jiraHostFromSiteUrl,
 } from "./external-url";
 import { FRAME_COOKIES_FILE, registerFrameCookieIpc } from "./frame-cookies";
 import {
@@ -353,8 +354,9 @@ if (process.env.HARBORMASTER_USER_DATA_DIR) {
 // error` call is teed here in addition to its normal stdout/stderr
 // destination, so the `[main] uncaughtException` stdout grep e2e relies on
 // keeps working unchanged.
+const mainLogPath = join(app.getPath("userData"), "logs", "main.log");
 const appLog = createAppLog(
-  join(app.getPath("userData"), "logs", "main.log"),
+  mainLogPath,
   undefined,
   // Identical lines within 60 s are written once (see log-dedupe.ts).
   { dedupe: createLogDedupe() },
@@ -504,6 +506,8 @@ const core = createCore({
   stateDir: activeStateDir,
   ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
   logger: consoleCoreLogger(console),
+  // The `errors` source watches this log (and its rotated siblings).
+  appLogFile: mainLogPath,
   versions: versionAccess,
   // Hand edits of config.json reach open windows (docs/settings.md S4).
   watchConfig: true,
@@ -1471,6 +1475,9 @@ function registerCoreIpc(): void {
     "core:setTaskParent",
     (_event, taskId: string, parentTaskId: string | null) =>
       core.commands.setTaskParent(taskId, parentTaskId),
+  );
+  ipcMain.handle("core:setTaskHold", (_event, taskId: string, hold: boolean) =>
+    core.commands.setTaskHold(taskId, hold),
   );
   // Costs (docs/costs.md): read-only usage rows and the popover's
   // one-task recompute (which persists and pushes board-changed itself).
@@ -2585,13 +2592,32 @@ function registerShellIpc(): void {
     async (_event, url: unknown): Promise<boolean> => {
       if (!isAllowedExternalUrl(url)) {
         // Not github.com: allow a GitHub Enterprise host only when a
-        // discovered repository actually lives there (looked up on demand).
-        const repositories = await core.commands
-          .listRepositories()
-          .catch(() => []);
-        const hosts = githubHostsFromRepositoryIds(
-          repositories.map((repo) => repo.id),
+        // discovered repository actually lives there, and the configured
+        // Jira site (both looked up on demand).
+        const [repositories, settings] = await Promise.all([
+          core.commands.listRepositories().catch((error: unknown) => {
+            console.warn(
+              "[main] shell:openExternal could not list repositories:",
+              error,
+            );
+            return [];
+          }),
+          core.commands.getSettings().catch((error: unknown) => {
+            console.warn(
+              "[main] shell:openExternal could not read settings:",
+              error,
+            );
+            return undefined;
+          }),
+        ]);
+        const jiraHost = jiraHostFromSiteUrl(
+          settings?.sources.find((source) => source.id === "jira")?.settings
+            .siteUrl,
         );
+        const hosts = [
+          ...githubHostsFromRepositoryIds(repositories.map((repo) => repo.id)),
+          ...(jiraHost ? [jiraHost] : []),
+        ];
         if (!isAllowedExternalUrl(url, hosts)) return false;
       }
       try {

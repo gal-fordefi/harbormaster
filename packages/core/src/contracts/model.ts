@@ -4,6 +4,7 @@
 // where it makes sense.
 
 import type { TaskImportInfo } from "./import.js";
+import type { CommitPolicy } from "./sign-gate.js";
 import type { TaskUsage } from "./usage.js";
 
 export const STATE_VERSION = 1 as const;
@@ -92,6 +93,8 @@ export interface TaskPullRequest {
    * `viewerDidAuthor` on the first observation. Absent = author.
    */
   role?: PullRequestRole;
+  /** The PR's `target-env:` tag (body line or label), normalized (`production`, `pre`, `staging`, `none`). */
+  targetEnvironment?: string;
 }
 
 /**
@@ -108,6 +111,8 @@ export interface DeploymentStageConfig {
   hook?: string;
   /** Opaque options the source reads (e.g. `{ url, hotfixScan, hotfixDepth }`). */
   options?: Record<string, unknown>;
+  /** Extra names a target environment (`target-env: <name>`) matches this environment by (e.g. `["production"]` for `eu`). */
+  aliases?: string[];
 }
 
 /** Declarative deployment pipeline for one repository, from the global config. */
@@ -141,6 +146,8 @@ export interface RepositoryConfig {
   defaultHarness?: string;
   /** Permission bypass for launched tasks in this repository; overrides `GlobalConfig.launch.bypassPermissions` (decision R7). */
   bypassPermissions?: boolean;
+  /** Who commits this repository's task work; overrides `GlobalConfig.launch.commitPolicy` (docs/pr-ops-port/sign-gate.md). */
+  commitPolicy?: CommitPolicy;
 }
 
 /**
@@ -239,8 +246,16 @@ export interface Task {
   branch?: string;
   /** Branch this task's work will land on (e.g. "main"). */
   targetBranch?: string;
+  /**
+   * The user's target deploy environment override (an environment id or
+   * `production` / `pre` / `staging` / `none`; `CoreCommands.setTaskTargetEnvironment`).
+   * Wins over the PR's `target-env:` tag; absent = the PR's tag, if any.
+   */
+  targetEnvironment?: string;
   /** Pull-request linkage, once opened; kept current by `CoreCommands.refresh()`. */
   pr?: TaskPullRequest;
+  /** The task's Jira issue (key detected from branch / PR title / title), synced from the `jira` source by `refresh()`. */
+  jira?: import("./jira.js").TaskJiraIssue;
   /** Opaque reference to a tracked issue, resolved in a later phase. */
   issueRef?: string;
   /**
@@ -315,6 +330,11 @@ export interface Task {
    * load unchanged.
    */
   imported?: TaskImportInfo;
+  /**
+   * On hold (PR Ops' "Hold", `CoreCommands.setTaskHold`): the PR care
+   * automations leave the task alone (no nudges, no moves). Absent = off.
+   */
+  hold?: boolean;
 }
 
 /**
@@ -557,6 +577,10 @@ export interface GlobalConfig {
     defaultType?: string;
     /** Launched (background) tasks skip permission prompts (decision R7); absent = `DEFAULT_LAUNCH_BYPASS_PERMISSIONS`. */
     bypassPermissions?: boolean;
+    /** Who commits repository task work (docs/pr-ops-port/sign-gate.md); absent = `DEFAULT_COMMIT_POLICY` (`agent`). */
+    commitPolicy?: CommitPolicy;
+    /** Reviewer launches get the multi-lens review instructions (docs/pr-ops-port/reviewers.md); absent = `DEFAULT_LAUNCH_MULTI_LENS_REVIEW`. */
+    multiLensReview?: boolean;
   };
   /** Agents beyond the built-in Pi and Claude Code. */
   agents?: { custom?: CustomAgentConfig[] };

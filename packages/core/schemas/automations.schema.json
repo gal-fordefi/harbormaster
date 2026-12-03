@@ -210,7 +210,13 @@
         "action": {
           "anyOf": [
             {
-              "enum": ["move", "inbox", "createTask", "message"]
+              "enum": [
+                "move",
+                "inbox",
+                "createTask",
+                "message",
+                "suggestReviewers"
+              ]
             },
             {
               "$ref": "#/definitions/jsRef"
@@ -289,6 +295,22 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "suggestReviewers"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "with": {
+                "$ref": "#/definitions/suggestReviewersInput"
+              }
+            }
+          }
         }
       ]
     },
@@ -363,6 +385,10 @@
             }
           ]
         },
+        "dedupeKey": {
+          "type": "string",
+          "minLength": 1
+        },
         "buttons": {
           "type": "array",
           "items": {
@@ -375,7 +401,14 @@
                 "minLength": 1
               },
               "action": {
-                "enum": ["openTask", "createTask", "dismiss", "snooze"]
+                "enum": [
+                  "openTask",
+                  "createTask",
+                  "dismiss",
+                  "snooze",
+                  "jiraApply",
+                  "requestReviewers"
+                ]
               },
               "with": {
                 "type": "object"
@@ -461,6 +494,26 @@
         },
         "to": {
           "type": "string"
+        }
+      }
+    },
+    "suggestReviewersInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "Candidates offered (default 3, at most 5).",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            {
+              "type": "string",
+              "pattern": "^\\$\\{[\\s\\S]+\\}$"
+            }
+          ]
         }
       }
     }

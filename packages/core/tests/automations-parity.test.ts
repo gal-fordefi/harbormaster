@@ -33,6 +33,7 @@ import type {
 } from "../src/contracts/model.js";
 import { defaultAutomationFiles } from "../src/engines/automations/default-files.js";
 import { PRODUCTION_STAGE } from "../src/engines/deployment.js";
+import { pullRequestTargetEnvironment } from "../src/engines/target-environment.js";
 import { AutomationsRuntime } from "../src/manager/automations-runtime.js";
 import { inertAutomationsFiles } from "./fixtures/automations-files.js";
 import {
@@ -130,6 +131,9 @@ function taskPr(s: PullRequestStatus): TaskPullRequest {
             targetBranch: s.mergeCommit.targetBranch ?? "main",
           },
         }
+      : {}),
+    ...(pullRequestTargetEnvironment(s)
+      ? { targetEnvironment: pullRequestTargetEnvironment(s) }
       : {}),
   };
 }
@@ -294,9 +298,15 @@ class RulesBoard {
   readonly audit: AuditEntry[] = [];
   /** Every stage the automations moved the task to, in order. */
   readonly stages: string[] = [];
+  /** Every `suggestReviewers` call (only with `recordSuggestions`). */
+  readonly suggested: Array<{ taskId: string; limit: unknown }> = [];
   private world: World | undefined;
   private readonly runtime: AutomationsRuntime;
-  constructor(initial: Task, files = shippedFiles()) {
+  constructor(
+    initial: Task,
+    files = shippedFiles(),
+    private readonly recordSuggestions = false,
+  ) {
     this.task = structuredClone(initial);
     this.runtime = new AutomationsRuntime({
       automations: inertAutomationsFiles(files),
@@ -390,6 +400,17 @@ class RulesBoard {
         inbox: async () => ({ outcome: "applied" }),
         createTask: async () => ({ outcome: "applied" }),
         message: async () => ({ outcome: "applied" }),
+        ...(this.recordSuggestions
+          ? {
+              suggestReviewers: async (
+                task: Task,
+                input: { limit?: unknown },
+              ) => {
+                this.suggested.push({ taskId: task.id, limit: input.limit });
+                return { outcome: "applied" as const };
+              },
+            }
+          : {}),
       },
     });
     expect(result.warnings).toEqual([]);
@@ -739,6 +760,49 @@ describe("the new PR approved automation (not in the movers)", () => {
   });
 });
 
+describe("the suggest-reviewers automation (not in the movers)", () => {
+  async function run(initial: Task, prs: Array<Partial<PullRequestStatus>>) {
+    const board = new RulesBoard(initial, shippedFiles(new Set()), true);
+    for (const pr of prs) {
+      await board.tick({ step: { pr }, pipeline: undefined }, status(pr));
+    }
+    return board;
+  }
+
+  it("suggests once for an open author PR nobody is asked to review, with limit 3", async () => {
+    const board = await run(baseTask("working"), [{}, {}]);
+    expect(board.suggested).toEqual([{ taskId: "t1", limit: 3 }]);
+    expect(board.stages).toEqual([]);
+  });
+
+  it("a bot-only review still counts as nobody asked", async () => {
+    const board = await run(baseTask("working"), [
+      { reviewSubmitted: true, humanReviewSubmitted: false },
+    ]);
+    expect(board.suggested).toHaveLength(1);
+  });
+
+  it("a draft marked ready gets its suggestion then", async () => {
+    const board = await run(baseTask("working"), [{ isDraft: true }, {}]);
+    expect(board.suggested).toHaveLength(1);
+  });
+
+  it("not for drafts, merged PRs, requested reviewers or a human review", async () => {
+    for (const pr of [
+      { isDraft: true },
+      {
+        state: "MERGED" as const,
+        mergeCommit: { oid: MERGE, targetBranch: "main", url: "x" },
+      },
+      { reviewRequested: true },
+      { reviewSubmitted: true, humanReviewSubmitted: true },
+    ] as Array<Partial<PullRequestStatus>>) {
+      const board = await run(baseTask("working"), [pr]);
+      expect(board.suggested).toEqual([]);
+    }
+  });
+});
+
 describe("automations engine ↔ retired movers parity (observePullRequest matrix, first observation)", () => {
   const taskStates: Array<[Task["state"], AwaitingKind?]> = [
     ["working"],
@@ -809,4 +873,170 @@ describe("automations engine ↔ retired movers parity (observePullRequest matri
     expect(mismatches).toEqual([]);
     expect(moved).toBeGreaterThan(100);
   }, 120_000);
+});
+
+describe("the target environment automations (PR Ops port, not in the movers)", () => {
+  const PRE_DEPLOYED = {
+    deployed: { [PRE_URL]: "3333333", [PROD_URL]: "2222222" },
+    contains: ["3333333"],
+  };
+  const ALL_DEPLOYED = {
+    deployed: { [PRE_URL]: "3333333", [PROD_URL]: "4444444" },
+    contains: ["3333333", "4444444"],
+  };
+
+  async function run(
+    initial: Task,
+    pr: Partial<PullRequestStatus>,
+    steps: Step[],
+    pipeline: DeploymentPipeline | undefined = TWO_STAGES,
+  ) {
+    const board = new RulesBoard(initial, shippedFiles(new Set()));
+    for (const step of steps) {
+      if (step.manual)
+        apply(board.task, step.manual.state, step.manual.awaiting);
+      await board.tick({ step, pipeline }, status(pr));
+    }
+    return board;
+  }
+
+  const appliedBy = (board: RulesBoard) =>
+    board.audit.flatMap((entry) =>
+      entry.kind === "action" && entry.outcome === "applied"
+        ? [entry.ruleId]
+        : [],
+    );
+
+  it("target-env: pre in the PR body lands the task once pre has the merge, without entering prod", async () => {
+    const board = await run(
+      baseTask("awaiting", { kind: "review" }),
+      merged({ body: "Fix the widget\n\ntarget-env: pre-prod" }),
+      [PRE_DEPLOYED, PRE_DEPLOYED, PRE_DEPLOYED],
+    );
+    expect(board.stages).toEqual(["deploying", "done"]);
+    expect(board.task.state).toBe("done");
+    expect(appliedBy(board)).toEqual([
+      "pr-merged-enter-deploy",
+      "deploy-land-target",
+    ]);
+  });
+
+  it("a target-env label works the same; a target later in the pipeline still advances through it", async () => {
+    const board = await run(
+      baseTask("awaiting", { kind: "review" }),
+      merged({ labels: ["target-env:production"] }),
+      [PRE_DEPLOYED, PRE_DEPLOYED, ALL_DEPLOYED],
+    );
+    expect(board.stages).toEqual(["deploying", "deploying", "done"]);
+    expect(appliedBy(board)).toEqual([
+      "pr-merged-enter-deploy",
+      "deploy-advance-stage",
+      "deploy-land-target",
+    ]);
+  });
+
+  it("target none (the task's override wins over the PR's tag): straight to Done after merge, never Deploying; a refused landing retries", async () => {
+    const initial = {
+      ...baseTask("awaiting", { kind: "review" }),
+      targetEnvironment: "none",
+    };
+    const board = await run(
+      initial,
+      merged({ body: "target-env: production" }),
+      [
+        { ...ALL_DEPLOYED, landingBlocked: true },
+        { ...ALL_DEPLOYED, landingBlocked: true },
+        ALL_DEPLOYED,
+      ],
+    );
+    expect(board.stages).toEqual(["done"]);
+    expect(appliedBy(board)).toEqual(["pr-merged-no-deploy"]);
+    expect(
+      board.audit.some(
+        (entry) =>
+          entry.kind === "action" && entry.ruleId === "pr-merged-enter-deploy",
+      ),
+    ).toBe(false);
+  });
+
+  it("target none in a repository without a pipeline: Done, not the production wait", async () => {
+    const board = await run(
+      baseTask("working"),
+      merged({ body: "docs only\ntarget-env: none" }),
+      [{}],
+      undefined,
+    );
+    expect(board.stages).toEqual(["done"]);
+  });
+
+  it("target none set while Deploying lands the task on the next tick", async () => {
+    const board = await run(
+      baseTask("awaiting", {
+        kind: "deploy",
+        stageId: "prod",
+        stageLabel: "Production",
+      }),
+      merged(),
+      [PRE_DEPLOYED],
+    );
+    expect(board.stages).toEqual([]);
+    board.task.targetEnvironment = "none";
+    await board.tick(
+      { step: PRE_DEPLOYED, pipeline: TWO_STAGES },
+      status(merged()),
+    );
+    expect(board.stages).toEqual(["done"]);
+  });
+
+  it("a target already behind the environment the task waits at (override set late) lands it", async () => {
+    const board = await run(
+      baseTask("awaiting", {
+        kind: "deploy",
+        stageId: "prod",
+        stageLabel: "Production",
+      }),
+      merged(),
+      [PRE_DEPLOYED],
+    );
+    board.task.targetEnvironment = "pre";
+    await board.tick(
+      { step: PRE_DEPLOYED, pipeline: TWO_STAGES },
+      status(merged()),
+    );
+    expect(board.stages).toEqual(["done"]);
+    expect(appliedBy(board)).toEqual(["deploy-land-target"]);
+  });
+
+  it("the scan still stops at a manual gate: a target past it is never reached automatically", async () => {
+    const gated: DeploymentPipeline = {
+      stages: [
+        ...(TWO_STAGES.stages.slice(0, 1) as DeploymentPipeline["stages"]),
+        { id: "approval", label: "Release approval" },
+        ...(TWO_STAGES.stages.slice(1) as DeploymentPipeline["stages"]),
+      ],
+    } as DeploymentPipeline;
+    const board = await run(
+      baseTask("awaiting", { kind: "review" }),
+      merged({ body: "target-env: prod" }),
+      [ALL_DEPLOYED, ALL_DEPLOYED, ALL_DEPLOYED, ALL_DEPLOYED],
+      gated,
+    );
+    expect(board.stages).toEqual(["deploying", "deploying"]);
+    expect(board.task.awaiting).toMatchObject({ stageId: "approval" });
+    expect(appliedBy(board)).not.toContain("deploy-land-target");
+  });
+
+  it("a target no environment matches deploys through the whole pipeline, as without one", async () => {
+    const board = await run(
+      baseTask("awaiting", { kind: "review" }),
+      merged({ body: "target-env: staging" }),
+      [PRE_DEPLOYED, PRE_DEPLOYED, ALL_DEPLOYED, ALL_DEPLOYED],
+    );
+    expect(board.stages).toEqual(["deploying", "deploying", "done"]);
+    expect(appliedBy(board)).toEqual([
+      "pr-merged-enter-deploy",
+      "deploy-advance-stage",
+      "deploy-land",
+    ]);
+  });
 });

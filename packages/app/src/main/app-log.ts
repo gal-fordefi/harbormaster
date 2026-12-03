@@ -12,13 +12,14 @@
 // throw past the caller (logging must never break the app).
 import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { DEFAULT_MAX_LOG_BACKUPS, rotatedLogPath } from "@harbormaster/core";
 import type { LogDedupe } from "./log-dedupe";
 import { redactLogLine } from "./log-redact";
 
 /** Rotate once a log file exceeds this size. */
 export const MAX_LOG_BYTES = 5 * 1024 * 1024;
 /** Keep this many rotated backups (`main.1.log` … `main.3.log`) besides the live file. */
-export const MAX_LOG_BACKUPS = 3;
+export const MAX_LOG_BACKUPS = DEFAULT_MAX_LOG_BACKUPS;
 
 export type LogLevel = "log" | "info" | "warn" | "error";
 
@@ -53,11 +54,7 @@ export function shouldRotate(
 }
 
 /** `basePath` with `.<n>` inserted before its final extension (`main.log` → `main.2.log`). */
-export function rotatedPath(basePath: string, n: number): string {
-  const idx = basePath.lastIndexOf(".");
-  if (idx === -1) return `${basePath}.${n}`;
-  return `${basePath.slice(0, idx)}.${n}${basePath.slice(idx)}`;
-}
+export const rotatedPath = rotatedLogPath;
 
 /**
  * The rename plan for one rotation, highest-numbered backup first (so

@@ -2,7 +2,10 @@
 // /docs/design-decisions.md "Launching tasks from an agent" "Kickoff contract").
 
 import { describe, expect, it } from "vitest";
-import { buildLaunchKickoffPrompt } from "../src/engines/launch-kickoff.js";
+import {
+  buildLaunchKickoffPrompt,
+  MULTI_LENS_REVIEW_INSTRUCTIONS,
+} from "../src/engines/launch-kickoff.js";
 
 describe("buildLaunchKickoffPrompt", () => {
   it("lists all six points for a repository-backed standalone task", () => {
@@ -118,6 +121,34 @@ describe("buildLaunchKickoffPrompt", () => {
     expect(chat).not.toMatch(/worktree\.|Run the repository's|Commit with/);
   });
 
+  it("multiLensReview appends the multi-lens review instructions to reviewer launches only", () => {
+    const reviewer = buildLaunchKickoffPrompt({
+      hasRepository: true,
+      pullRequest: { number: 7, role: "reviewer" },
+      multiLensReview: true,
+    });
+    expect(reviewer.endsWith(`\n\n${MULTI_LENS_REVIEW_INSTRUCTIONS}`)).toBe(
+      true,
+    );
+    expect(reviewer).toMatch(/4\. As your FINAL action/);
+    expect(MULTI_LENS_REVIEW_INSTRUCTIONS).toMatch(
+      /Security.*Functionality.*Coding standards/s,
+    );
+    expect(MULTI_LENS_REVIEW_INSTRUCTIONS).toContain("Cannot verify");
+    for (const input of [
+      { pullRequest: { number: 7, role: "reviewer" as const } },
+      {
+        pullRequest: { number: 7, role: "author" as const },
+        multiLensReview: true,
+      },
+      { multiLensReview: true },
+    ]) {
+      expect(
+        buildLaunchKickoffPrompt({ hasRepository: true, ...input }),
+      ).not.toContain("multi-lens");
+    }
+  });
+
   it("a task AT the max nesting depth gets one line saying it cannot launch subtasks", () => {
     const at = buildLaunchKickoffPrompt({
       hasRepository: true,
@@ -132,5 +163,72 @@ describe("buildLaunchKickoffPrompt", () => {
     const below = buildLaunchKickoffPrompt({ hasRepository: true });
     expect(below).not.toContain("nesting depth");
     expect(below).toMatch(/\n6\. As your FINAL action/);
+  });
+});
+
+describe("buildLaunchKickoffPrompt: commitPolicy human-signs", () => {
+  it("new work: stage, never commit/push/open a PR, propose the message, then report", () => {
+    const text = buildLaunchKickoffPrompt({
+      hasRepository: true,
+      commitPolicy: "human-signs",
+    });
+    expect(text).toContain(
+      "3. Stage your changes with `git add` and stop there: never run `git commit` or `git push`, and never open a pull request.",
+    );
+    expect(text).toMatch(
+      /4\. When your staged changes are ready.*`propose_commit` tool/,
+    );
+    expect(text).not.toMatch(/Commit with a clear message|gh pr create/);
+    expect(text).toMatch(
+      /6\. As your FINAL action call the Harbormaster `report_status` tool/,
+    );
+  });
+
+  it("new work based on another branch names the dependency in the message body", () => {
+    const text = buildLaunchKickoffPrompt({
+      hasRepository: true,
+      commitPolicy: "human-signs",
+      dependencyBranch: "feature/base",
+    });
+    expect(text).toContain(
+      'based on "feature/base" (another task\'s branch, not yet merged) -- state that dependency in the message body.',
+    );
+  });
+
+  it("a PR-bound author stages for the existing PR and proposes instead of pushing", () => {
+    const text = buildLaunchKickoffPrompt({
+      hasRepository: true,
+      commitPolicy: "human-signs",
+      pullRequest: { number: 7, role: "author" },
+    });
+    expect(text).toContain("pull request #7's head branch");
+    expect(text).toContain(
+      "never run `git commit` or `git push` (the user signs and pushes the commit to pull request #7's branch), and never open another pull request.",
+    );
+    expect(text).toContain("`propose_commit` tool");
+    expect(text).not.toMatch(/push to the PR's branch|gh pr create/);
+    expect(text).toMatch(/\n5\. If you are genuinely blocked/);
+    expect(text).toMatch(/\n6\. As your FINAL action/);
+  });
+
+  it("reviewers, chats and repository-less tasks are unaffected", () => {
+    for (const input of [
+      {
+        hasRepository: true,
+        pullRequest: { number: 7, role: "reviewer" as const },
+      },
+      { hasRepository: false, inPlace: true },
+      { hasRepository: false },
+    ]) {
+      expect(
+        buildLaunchKickoffPrompt({ ...input, commitPolicy: "human-signs" }),
+      ).toBe(buildLaunchKickoffPrompt(input));
+    }
+  });
+
+  it("agent policy is today's contract", () => {
+    expect(
+      buildLaunchKickoffPrompt({ hasRepository: true, commitPolicy: "agent" }),
+    ).toBe(buildLaunchKickoffPrompt({ hasRepository: true }));
   });
 });

@@ -57,6 +57,23 @@ export function canArchive(task: Pick<Task, "archivedAt">): boolean {
   return !task.archivedAt;
 }
 
+/** Whether the Hold toggle applies: a started task with its own PR (PR care's scope), or one already held. */
+export function canHold(task: PhaseLike & Pick<Task, "pr" | "hold">): boolean {
+  if (task.hold) return true;
+  return canMoveTo(task) && task.pr?.role === "author";
+}
+
+export async function setTaskHoldMutation(
+  taskId: string,
+  hold: boolean,
+): Promise<void> {
+  try {
+    await window.harbormaster.core.setTaskHold(taskId, hold);
+  } catch (error) {
+    pushToast(describeThrown(error), "error");
+  }
+}
+
 /** Whether Change type… applies: a task already Done or archived keeps its type. */
 export function canChangeType(
   task: PhaseLike & Pick<Task, "archivedAt">,

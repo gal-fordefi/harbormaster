@@ -82,17 +82,33 @@ describe("planning the migration", () => {
     expect(
       ids(byVariant(["deployment-pipeline"])["types/development.yaml"]),
     ).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "deploy-adopt-first-stage",
+      "deploy-land-target",
       "deploy-advance-stage",
       "deploy-land",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids(byVariant(["github-review"])["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
       "reviewer-pr-closed",
     ]);
     const none = byVariant([]);
-    expect(Object.values(none).flatMap(ids)).toEqual([]);
+    // Only the non-mover inbox automations (error monitor, Jira proposals) are left.
+    expect(Object.values(none).flatMap(ids)).toEqual([
+      "harbormaster-error-inbox",
+      "jira-propose-review",
+      "jira-propose-done",
+    ]);
     expect(none).toEqual(defaultAutomationFiles({ movers: [] }));
   });
 
@@ -134,11 +150,22 @@ describe("planning the migration", () => {
 
     const files = result.plan.files;
     expect(ids(files["types/development.yaml"])).toEqual([
+      "pr-merged-no-deploy",
       "pr-merged-enter-deploy",
       "review-requested-enter-review",
       "pr-approved",
+      "suggest-reviewers",
       "deploy-adopt-first-stage",
       "deploy-advance-stage",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
     expect(ids(files["types/review.yaml"])).toEqual([
       "reviewer-author-activity",
@@ -249,9 +276,19 @@ describe("planning the migration", () => {
     expect(note.title).toBe("1 rule couldn't be translated and is off");
     expect(note.body).toContain("Odd");
     expect(note.body).toContain("automations/untranslated.yaml");
-    // The user had no defaults: the type files get all of theirs back (they were "deleted").
+    // The user had no defaults: the type files get none of theirs back (they were "deleted"), only the automations rules never had.
     expect(ids(result.plan.files["types/development.yaml"])).toEqual([
       "pr-approved",
+      "suggest-reviewers",
+      "pr-care-fix-ci",
+      "pr-care-ci-back-to-work",
+      "pr-care-ci-gave-up",
+      "pr-care-resolve-conflicts",
+      "pr-care-conflicts-gave-up",
+      "pr-care-review-threads",
+      "pr-care-threads-gave-up",
+      "jira-propose-review",
+      "jira-propose-done",
     ]);
   });
 

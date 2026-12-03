@@ -13,6 +13,8 @@ import type {
   MessageActionInput,
   StageMoveActionInput,
 } from "../../contracts/automations.js";
+import type { SuggestReviewersActionInput } from "../../contracts/reviewers.js";
+import { prCareSettings, stepPrCare } from "../pr-care.js";
 import { pullRequestFacts } from "../sources/github-source.js";
 import { AUTOMATIONS_SCHEMA } from "./automations-schema.js";
 
@@ -38,6 +40,8 @@ const TASK_FIELDS: Record<keyof AutomationTaskView, string> = {
     "inputs given on entering the stage, e.g. `task.stageInputs.permalink`; `{}` when none",
   environment:
     'the deploy environment while the task is in a deploy stage: `{ id, label }` (`id` is `"__production"` for the environment-less wait), `null` otherwise (was `task.awaiting.stageId`)',
+  targetEnvironment:
+    "where the deployment ends: a `repo.deployment.environments` id, `\"none\"` (no deployment after merge), or `null` (the whole pipeline). The task's override (`harbormaster set_target_env`) wins over the PR's `target-env: <env>` body line or label (also `facts.github.targetEnvironment`)",
   outcome: '`"completed"` | `"dropped"` for a Done task, `null` otherwise',
   branch: "branch name or `null`",
   repository: "repository id (`github.com/org/repo`) or `null`",
@@ -45,6 +49,7 @@ const TASK_FIELDS: Record<keyof AutomationTaskView, string> = {
   parentTaskId: "parent task id or `null`",
   createdAt: "ISO time",
   phaseChangedAt: "ISO time the task last changed phase",
+  hold: "`true` while the user has the task on hold (`harbormaster hold <task>`): leave it alone",
 };
 
 const MOVE_FIELDS: Record<keyof StageMoveActionInput, string> = {
@@ -63,8 +68,10 @@ const INBOX_FIELDS: Record<keyof InboxActionInput, string> = {
   title: "item title",
   body: "markdown body",
   priority: "`false` files it under Other instead of Priority (default `true`)",
+  dedupeKey:
+    "stable id of what the item is about: not filed again while an item with the same key is open or snoozed, or ever after one was dismissed",
   buttons:
-    "list of `{ label, action: openTask | createTask | dismiss | snooze, with? }` (`createTask`'s `with` = the createTask fields)",
+    "list of `{ label, action: openTask | createTask | dismiss | snooze | jiraApply | requestReviewers, with? }` (`createTask`'s `with` = the createTask fields; `jiraApply`'s = `{ key, status?, comment? }`; `requestReviewers`' = `{ repository, pullRequest, reviewers?, teams? }`, run only on the click)",
 };
 
 const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
@@ -83,11 +90,19 @@ const MESSAGE_FIELDS: Record<keyof MessageActionInput, string> = {
   to: "target task id (default: the event's task)",
 };
 
+const SUGGEST_REVIEWERS_FIELDS: Record<
+  keyof SuggestReviewersActionInput,
+  string
+> = {
+  limit: "candidates offered (default 3, at most 5)",
+};
+
 const ACTION_FIELDS: Record<string, Record<string, string>> = {
   move: MOVE_FIELDS,
   inbox: INBOX_FIELDS,
   createTask: CREATE_TASK_FIELDS,
   message: MESSAGE_FIELDS,
+  suggestReviewers: SUGGEST_REVIEWERS_FIELDS,
 };
 
 const ACTION_SUMMARY: Record<string, string> = {
@@ -95,6 +110,8 @@ const ACTION_SUMMARY: Record<string, string> = {
   inbox: "add an item to the inbox",
   createTask: "create a task",
   message: "send a message to a task's agent session",
+  suggestReviewers:
+    "for the event's author task: an inbox item ranking who should review its PR (from the changed files' history and CODEOWNERS), one `Request @login` button each; nothing is requested until a button is clicked, and a PR is suggested for once",
 };
 
 /** Built-in action names, from the schema's `action` enum. */
@@ -130,6 +147,26 @@ function githubFactNames(): string[] {
       reviewRequested: false,
       reviewSubmitted: false,
     }),
+  );
+}
+
+/** The prcare source's per-task fact names (`facts.prcare.*`). */
+function prCareFactNames(): string[] {
+  return Object.keys(
+    stepPrCare(
+      undefined,
+      {
+        eligible: false,
+        headSha: null,
+        failingChecks: [],
+        checks: null,
+        mergeable: null,
+        untouchedThreads: 0,
+        agent: null,
+      },
+      prCareSettings({}),
+      new Date(0),
+    ).facts,
   );
 }
 
@@ -307,6 +344,11 @@ Built-in sources and entities:
   \`url\`, \`title\`, \`author\`. No task.
 - \`version-endpoint.deployment.*\`: a task in a deploy stage whose environment is
   hooked to \`version-endpoint\`.
+- \`slack.thread.*\`: the Slack thread a task waits on (its Slack stage
+  \`permalink\`, or a permalink in its title); needs a Slack token
+  (docs/pr-ops-port/slack.md). A new reply is \`slack.thread.latestReplyAtChanged\`.
+- \`jira.issue.*\`: the Jira issue whose key the task's PR title, branch or title
+  names (needs config.json \`sources.jira.settings.siteUrl\`).
 - \`harbormaster.task.*\`: the board itself (\`phase\`, \`type\`, \`stage\`, \`outcome\`,
   \`environment\`, \`repository\`, \`branch\`, \`pipeline\`): \`harbormaster.task.phaseChanged\`,
   \`.stageChanged\`, \`.typeChanged\`, \`.outcomeChanged\`, \`.environmentChanged\`. It fires
@@ -317,6 +359,20 @@ Built-in sources and entities:
   \`harbormaster.task.worktree.dirtyChanged\` (uncommitted changes in an In progress
   task's worktree), e.g. "agent idle + dirty worktree → \`message\`
   \`/plannotator-review\`" (no such automation ships).
+- \`errors.error.*\`: Harbormaster's own recurring errors (its main.log and failed
+  or warning entries of this audit log), one subject \`errors/<fingerprint>\` per
+  error over the threshold (\`sources.errors.settings.minOccurrences\` within
+  \`windowMinutes\`); \`errors.error.appeared\` when one crosses it. Facts:
+  \`fingerprint\`, \`summary\`, \`count\`, \`windowCount\`, \`firstSeen\`, \`lastSeen\`,
+  \`sample\`, \`origin\` (\`log\` | \`audit\`), \`threshold\`, \`windowMinutes\`,
+  \`logFile\`, \`auditDir\`, \`repository\` (the Harbormaster checkout or \`null\`). No task.
+- \`prcare.pr.*\`: PR care (keeps open author PRs moving): per task and head
+  commit, whether the agent is due a nudge about failing CI, a merge conflict
+  or unanswered review threads. \`prcare.pr.<kind>NudgedAtChanged\` (\`ci\`,
+  \`conflict\`, \`threads\`; \`event.data.to\` is \`null\` when a new head resets it)
+  means "nudge now"; \`prcare.pr.<kind>GaveUpChanged\` to \`true\` means the cap
+  (\`sources.prcare.settings.maxAttemptsPerHead\`) was reached and it is the
+  user's turn. Held tasks, blocked PRs and reviewer tasks are never due.
 
 ### \`if\`: a CEL condition
 
@@ -335,15 +391,31 @@ ${taskFields}
     .map((name) => `\`${name}\``)
     .join(
       ", ",
-    )}. \`state\` is \`"open"\` | \`"draft"\` | \`"merged"\` | \`"closed"\`; \`reviewDecision\` is lower-case (\`"approved"\`, \`"changes_requested"\`, \`"review_required"\`) or \`null\`.
+    )}. \`state\` is \`"open"\` | \`"draft"\` | \`"merged"\` | \`"closed"\`; \`reviewDecision\` is lower-case (\`"approved"\`, \`"changes_requested"\`, \`"review_required"\`) or \`null\`; \`mergeable\` is \`"mergeable"\` | \`"conflicting"\` | \`"unknown"\`; \`failingChecks\` (sorted names) and \`failingRunIds\` (GitHub Actions runs, for \`gh run view <id> --log-failed\`) are lists (join them with \`.join(", ")\`); \`unresolvedThreadsUntouched\` counts unresolved review threads you have not commented in; \`blocked\` is \`true\` when the title or a body line matches \`sources.github.settings.blockerPatterns\` ("Blocked on", "Do not merge", "Draft until").
+  - \`facts.prcare\`: ${prCareFactNames()
+    .map((name) => `\`${name}\``)
+    .join(
+      ", ",
+    )}. \`eligible\` (an open author PR on a started task, not held, not blocked), \`cap\` (the nudges allowed per head), \`ciFailing\` / \`conflicting\` / \`threadsUntouched\` (the problem holds now), and per kind \`<kind>Attempts\` (nudges on this head), \`<kind>NudgedAt\`, \`<kind>GaveUp\`.
   - \`facts["version-endpoint"]\`: \`stageId\` (the deploy environment the task waits
     at), \`satisfiedStageId\`, \`next\` (environment to enter next or \`null\`), \`land\`
-    (deployed past the last environment). Use brackets: the id has a dash.
+    (deployed past the last environment), and for a task with a
+    \`targetEnvironment\` in the pipeline \`targetReached\` (deployed there; read it
+    as \`.?targetReached.orValue(false)\`). Use brackets: the id has a dash.
+  - \`facts.jira\`: \`key\`, \`summary\`, \`status\`, \`statusCategory\` (\`"todo"\` |
+    \`"in-progress"\` | \`"done"\` | \`"unknown"\`), \`priority\`, \`assignee\`, \`issueType\`,
+    \`parentKey\`, \`parentSummary\`, \`labels\`, \`url\`, and the proposal facts
+    \`reviewStatus\`, \`doneStatus\`, \`commentOnDone\`, \`proposeReview\`, \`proposeDone\`,
+    \`doneTrigger\` (\`"merged"\` | \`"landed"\` | \`null\`).
   - \`facts.harbormaster\`: \`phase\`, \`type\`, \`stage\`, \`outcome\`, \`environment\` (the
     environment id), \`repository\`, \`branch\`, \`pipeline\` (the repository's environment
     ids), \`agent\` (\`"working"\` | \`"idle"\` | \`"your-move"\` | \`"error"\` |
     \`"stopped"\`), and \`facts.harbormaster["worktree.dirty"]\` (boolean; \`null\` unless
     the task is In progress with a git worktree; use brackets: the key has a dot).
+  - \`facts.slack\`: \`permalink\`, \`channelId\`, \`threadTs\`, \`replyCount\`,
+    \`latestReplyAt\`, \`latestReplyTs\`, \`latestReplyBy\`, \`latestReplyIsViewer\`
+    (the reply is your own), \`latestReplyText\` (≤ 500 characters); reply fields
+    are \`null\` before the first reply.
   - Addon sources appear under their own id.
 - \`repo\`: the task's repository or \`null\`: \`repo.id\`,
   \`repo.deployment.environments\` (each \`id\`, \`label\`, \`hook\`, \`options\`).

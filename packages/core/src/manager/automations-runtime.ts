@@ -29,7 +29,9 @@ import type {
   AutomationsCheckResult,
   AutomationsFileAccess,
   AutomationsListing,
+  AutomationTaskView,
   AutomationVariables,
+  BuiltinAutomationAction,
   CloudEvent,
   CreateTaskActionInput,
   InboxActionInput,
@@ -47,6 +49,7 @@ import type {
 } from "../contracts/automations.js";
 import type { CoreLogger } from "../contracts/logger.js";
 import type { GlobalConfig, Task } from "../contracts/model.js";
+import type { SuggestReviewersActionInput } from "../contracts/reviewers.js";
 import type { ConfigAccess } from "../contracts/services.js";
 import type { TaskTypeDefinition } from "../contracts/stages.js";
 import {
@@ -91,11 +94,12 @@ import {
 } from "../engines/automations/type-registry.js";
 import {
   automationConfigProblems,
+  pipelineEnvironments,
   repositoryViews,
   taskPhaseOf,
   taskStageOf,
   toAutomationRepoView,
-  toAutomationTaskView,
+  toAutomationTaskViewIn,
 } from "../engines/automations/views.js";
 import {
   BUILTIN_ADDON_NAME,
@@ -103,6 +107,7 @@ import {
 } from "../engines/sources/index.js";
 import { UuidGenerator } from "../utilities/defaults.js";
 import { legacyFieldsFor } from "../utilities/legacy-task-state.js";
+import { firstErrorLine } from "../utilities/timed.js";
 
 /** What executing one action did. */
 export interface ActionResult {
@@ -142,6 +147,12 @@ export interface AutomationActionExecutor {
     input: MessageActionInput,
     provenance: ActionProvenance,
   ): Promise<ActionResult>;
+  /** Absent: the action is skipped (no GitHub reviewer access). */
+  suggestReviewers?(
+    task: Task,
+    input: SuggestReviewersActionInput,
+    provenance: ActionProvenance,
+  ): Promise<ActionResult>;
 }
 
 export interface AutomationsRuntimeDependencies {
@@ -158,6 +169,9 @@ export interface AutomationsRuntimeDependencies {
     github: Omit<SourceServices["github"], "observed">;
     http: SourceServices["http"];
     tasks?: SourceServices["tasks"];
+    slack?: SourceServices["slack"];
+    errors?: SourceServices["errors"];
+    jira?: SourceServices["jira"];
   };
   /**
    * Hands the loaded task types to the manager (`CoreManager.setTaskTypes`):
@@ -240,7 +254,7 @@ export class AutomationsRuntime {
     this.reportOnce(warnings, automationConfigProblems(input.config, known));
 
     const liveTasks = input.tasks.filter((task) => !task.archivedAt);
-    const taskViews = liveTasks.map(toAutomationTaskView);
+    const taskViews = liveTasks.map((task) => taskView(task, input.config));
     const repositories = repositoryViews(input.config, known);
     const now = this.deps.now();
     const time = now.toISOString();
@@ -254,11 +268,18 @@ export class AutomationsRuntime {
       },
       http: this.deps.services.http,
       ...(this.deps.services.tasks ? { tasks: this.deps.services.tasks } : {}),
+      ...(this.deps.services.slack ? { slack: this.deps.services.slack } : {}),
+      ...(this.deps.services.errors
+        ? { errors: this.deps.services.errors }
+        : {}),
+      ...(this.deps.services.jira ? { jira: this.deps.services.jira } : {}),
     };
 
     // 1. Sources → events (snapshot diffs + pushed events).
     const events: CloudEvent[] = [];
     const states = new Map<string, SourceState>();
+    // What each source polled this tick, for later sources (`factsOf`).
+    const polled = new Map<string, SourceState["subjects"]>();
     for (const source of sources.all) {
       const state = await this.deps.state.read(source.id);
       states.set(source.id, state);
@@ -281,6 +302,7 @@ export class AutomationsRuntime {
         },
         services,
         warn: (message) => sourceFailures.push(message),
+        factsOf: (sourceId, subject) => polled.get(sourceId)?.[subject]?.facts,
       };
       this.ensureSubscribed(source, context, warnings);
       const nextState: SourceState = { ...state };
@@ -290,7 +312,7 @@ export class AutomationsRuntime {
         try {
           snapshots = await source.snapshot(context);
         } catch (error) {
-          sourceFailures.push(`Source ${source.id}: ${describe(error)}`);
+          sourceFailures.push(`Source ${source.id}: ${firstErrorLine(error)}`);
         }
         if (snapshots) {
           const diff = diffSnapshots(
@@ -302,6 +324,7 @@ export class AutomationsRuntime {
           );
           events.push(...diff.events);
           nextState.subjects = diff.subjects;
+          polled.set(source.id, diff.subjects);
           nextState.polledAt = time;
           dirty = true;
         }
@@ -354,7 +377,11 @@ export class AutomationsRuntime {
           : undefined;
       const from = before ? movedFrom(before) : undefined;
       const result = await this.execute(action, tasksById, input, warnings);
-      if (result.outcome === "applied" && action.action !== "inbox") {
+      const handler =
+        action.action in ACTION_HANDLERS
+          ? ACTION_HANDLERS[action.action as BuiltinAutomationAction]
+          : undefined;
+      if (result.outcome === "applied" && handler?.mutatesBoard !== false) {
         changed = true;
       }
       const taskId = action.candidate.taskId;
@@ -548,11 +575,13 @@ export class AutomationsRuntime {
 
   async listAddons(): Promise<AddonInfo[]> {
     const loaded = await this.loadAddons();
+    const sourceLabels = builtinSources
+      .map((source) => source.title?.trim() || source.id)
+      .join(", ");
     const builtin: AddonInfo = {
       name: BUILTIN_ADDON_NAME,
       version: "1",
-      description:
-        "Sources shipped with Harbormaster: the board itself, GitHub pull requests, deployment version endpoints.",
+      description: `Sources shipped with Harbormaster: ${sourceLabels}.`,
       builtin: true,
       readOnly: true,
       sources: builtinSources.map((source) => ({
@@ -636,7 +665,7 @@ export class AutomationsRuntime {
         this.managedWritten = true;
       } catch (error) {
         this.reportOnce(warnings, [
-          `Could not write the automations guide (AGENTS.md): ${describe(error)}`,
+          `Could not write the automations guide (AGENTS.md): ${firstErrorLine(error)}`,
         ]);
       }
     }
@@ -685,7 +714,7 @@ export class AutomationsRuntime {
       this.migrated = true;
     } catch (error) {
       this.reportOnce(warnings, [
-        `Could not migrate the rules folder to automations: ${describe(error)}`,
+        `Could not migrate the rules folder to automations: ${firstErrorLine(error)}`,
       ]);
     }
   }
@@ -716,7 +745,7 @@ export class AutomationsRuntime {
       return await this.deps.automations.writeDefaults(files);
     } catch (error) {
       this.reportOnce(warnings, [
-        `Could not write the default automations: ${describe(error)}`,
+        `Could not write the default automations: ${firstErrorLine(error)}`,
       ]);
       return [];
     }
@@ -737,7 +766,7 @@ export class AutomationsRuntime {
     } catch (error) {
       if (!quiet) {
         this.reportOnce(warnings, [
-          `Could not read automations: ${describe(error)}`,
+          `Could not read automations: ${firstErrorLine(error)}`,
         ]);
       }
       return [];
@@ -788,7 +817,7 @@ export class AutomationsRuntime {
       // A failing hook must never stop the tick; the manager keeps its last types.
       this.deps.logger?.warn(
         "automations",
-        `could not hand the task types to the manager: ${describe(error)}`,
+        `could not hand the task types to the manager: ${firstErrorLine(error)}`,
       );
     }
   }
@@ -805,7 +834,7 @@ export class AutomationsRuntime {
             return [
               {
                 dirName: "(addons)",
-                problems: [`could not list addons: ${describe(error)}`],
+                problems: [`could not list addons: ${firstErrorLine(error)}`],
               },
             ];
           })
@@ -884,7 +913,7 @@ export class AutomationsRuntime {
     } catch (error) {
       this.subscriptions.set(source.id, () => {});
       this.reportOnce(warnings, [
-        `Source ${source.id} subscribe failed: ${describe(error)}`,
+        `Source ${source.id} subscribe failed: ${firstErrorLine(error)}`,
       ]);
     }
   }
@@ -948,7 +977,7 @@ export class AutomationsRuntime {
         }
         return {
           event,
-          task: task ? toAutomationTaskView(task) : null,
+          task: task ? taskView(task, config) : null,
           facts,
           repo: task?.repositoryId ? repoView(task.repositoryId) : null,
         };
@@ -1006,60 +1035,28 @@ export class AutomationsRuntime {
       ...(action.candidate.taskId ? { taskId: action.candidate.taskId } : {}),
     };
     try {
-      switch (action.action) {
-        case "move": {
-          const task = action.candidate.taskId
-            ? tasksById.get(action.candidate.taskId)
-            : undefined;
-          if (!task || !action.move) {
-            return {
-              outcome: "skipped",
-              detail: "no task",
-              reason: "no task",
-            };
-          }
-          const refusal = moveRefusal(task, action.move);
-          if (refusal) {
-            return {
-              outcome: "skipped",
-              detail: refusal.detail,
-              reason: refusal.reason,
-            };
-          }
-          return await input.executor.move(
-            task,
-            action.move,
-            input.protectedPaths,
-            warnings,
-          );
-        }
-        case "inbox":
-          return await input.executor.inbox(
-            action.with as unknown as InboxActionInput,
-            provenance,
-          );
-        case "createTask":
-          return await input.executor.createTask(
-            action.with as unknown as CreateTaskActionInput,
-            provenance,
-          );
-        case "message":
-          return await input.executor.message(
-            action.with as unknown as MessageActionInput,
-            provenance,
-          );
-        default:
-          return {
-            outcome: "skipped",
-            detail: `unknown action ${action.action}`,
-            reason: "unknown action",
-          };
+      const handler = Object.hasOwn(ACTION_HANDLERS, action.action)
+        ? ACTION_HANDLERS[action.action as BuiltinAutomationAction]
+        : undefined;
+      if (!handler) {
+        return {
+          outcome: "skipped",
+          detail: `unknown action ${action.action}`,
+          reason: "unknown action",
+        };
       }
+      return await handler.execute(
+        action,
+        tasksById,
+        input,
+        provenance,
+        warnings,
+      );
     } catch (error) {
       const task = action.candidate.taskId
         ? tasksById.get(action.candidate.taskId)
         : undefined;
-      const detail = describe(error);
+      const detail = firstErrorLine(error);
       warnings.push(
         `Automation ${action.candidate.automation.id}${task ? ` (${task.title})` : ""}: ${action.action} failed: ${detail}`,
       );
@@ -1148,6 +1145,18 @@ function isDue(source: Source, state: SourceState, now: Date): boolean {
   return now.getTime() - Date.parse(state.polledAt) >= source.interval;
 }
 
+/** A task as automations see it, its target resolved against its repository's environments. */
+function taskView(task: Task, config: GlobalConfig): AutomationTaskView {
+  return toAutomationTaskViewIn(
+    task,
+    pipelineEnvironments(
+      task.repositoryId
+        ? config.repositories?.[task.repositoryId]?.deployment
+        : undefined,
+    ),
+  );
+}
+
 function pendingKey(ruleId: string, taskId: string): string {
   return `${ruleId}\u0000${taskId}`;
 }
@@ -1186,13 +1195,98 @@ function actionEntry(
   };
 }
 
+/** Per built-in action descriptor: whether applying it mutates the board and how it runs. */
+interface ActionDescriptor {
+  mutatesBoard: boolean;
+  execute(
+    action: PlannedAutomationAction,
+    tasksById: Map<string, Task>,
+    input: AutomationsTickInput,
+    provenance: ActionProvenance,
+    warnings: string[],
+  ): Promise<ActionResult>;
+}
+
+const ACTION_HANDLERS: Record<BuiltinAutomationAction, ActionDescriptor> = {
+  move: {
+    mutatesBoard: true,
+    async execute(action, tasksById, input, _provenance, warnings) {
+      const task = action.candidate.taskId
+        ? tasksById.get(action.candidate.taskId)
+        : undefined;
+      if (!task || !action.move) {
+        return { outcome: "skipped", detail: "no task", reason: "no task" };
+      }
+      const refusal = moveRefusal(task, action.move);
+      if (refusal) {
+        return {
+          outcome: "skipped",
+          detail: refusal.detail,
+          reason: refusal.reason,
+        };
+      }
+      return input.executor.move(
+        task,
+        action.move,
+        input.protectedPaths,
+        warnings,
+      );
+    },
+  },
+  inbox: {
+    mutatesBoard: false,
+    execute(action, _tasksById, input, provenance) {
+      return input.executor.inbox(
+        action.with as unknown as InboxActionInput,
+        provenance,
+      );
+    },
+  },
+  createTask: {
+    mutatesBoard: true,
+    execute(action, _tasksById, input, provenance) {
+      return input.executor.createTask(
+        action.with as unknown as CreateTaskActionInput,
+        provenance,
+      );
+    },
+  },
+  message: {
+    mutatesBoard: true,
+    execute(action, _tasksById, input, provenance) {
+      return input.executor.message(
+        action.with as unknown as MessageActionInput,
+        provenance,
+      );
+    },
+  },
+  suggestReviewers: {
+    mutatesBoard: false,
+    async execute(action, tasksById, input, provenance) {
+      const task = action.candidate.taskId
+        ? tasksById.get(action.candidate.taskId)
+        : undefined;
+      if (!task) {
+        return { outcome: "skipped", detail: "no task", reason: "no task" };
+      }
+      if (!input.executor.suggestReviewers) {
+        return {
+          outcome: "skipped",
+          detail: "reviewer suggestions need GitHub access",
+          reason: "not available",
+        };
+      }
+      return input.executor.suggestReviewers(
+        task,
+        (action.with ?? {}) as SuggestReviewersActionInput,
+        provenance,
+      );
+    },
+  },
+};
+
 /** `YYYY-MM-DD` → that day's start (UTC); ISO passes through. */
 function normalizeSince(since: string | undefined): string | undefined {
   if (!since) return undefined;
   return /^\d{4}-\d{2}-\d{2}$/.test(since) ? `${since}T00:00:00.000Z` : since;
-}
-
-function describe(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.split("\n")[0] ?? text;
 }

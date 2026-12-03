@@ -4,6 +4,11 @@
 // keeps the two identical); this module is what core validates against on
 // load (one sub-schema per file scope, sharing the definitions).
 
+import {
+  AUTOMATION_INBOX_BUTTON_ACTIONS,
+  BUILTIN_AUTOMATION_ACTIONS,
+} from "../../contracts/automations.js";
+
 const TEMPLATE = { type: "string", pattern: "^\\$\\{[\\s\\S]+\\}$" } as const;
 
 const ID_PATTERN = "^[a-z0-9][a-z0-9-]*$";
@@ -165,7 +170,9 @@ export const AUTOMATIONS_SCHEMA = {
       properties: {
         action: {
           anyOf: [
-            { enum: ["move", "inbox", "createTask", "message"] },
+            {
+              enum: [...BUILTIN_AUTOMATION_ACTIONS],
+            },
             { $ref: "#/definitions/jsRef" },
           ],
         },
@@ -202,6 +209,15 @@ export const AUTOMATIONS_SCHEMA = {
           then: {
             required: ["with"],
             properties: { with: { $ref: "#/definitions/messageInput" } },
+          },
+        },
+        {
+          if: { properties: { action: { const: "suggestReviewers" } } },
+          // biome-ignore lint/suspicious/noThenProperty: JSON Schema's if/then keyword.
+          then: {
+            properties: {
+              with: { $ref: "#/definitions/suggestReviewersInput" },
+            },
           },
         },
       ],
@@ -247,6 +263,7 @@ export const AUTOMATIONS_SCHEMA = {
         title: { type: "string", minLength: 1 },
         body: { type: "string" },
         priority: { anyOf: [{ type: "boolean" }, TEMPLATE] },
+        dedupeKey: { type: "string", minLength: 1 },
         buttons: {
           type: "array",
           items: {
@@ -255,7 +272,9 @@ export const AUTOMATIONS_SCHEMA = {
             required: ["label", "action"],
             properties: {
               label: { type: "string", minLength: 1 },
-              action: { enum: ["openTask", "createTask", "dismiss", "snooze"] },
+              action: {
+                enum: [...AUTOMATION_INBOX_BUTTON_ACTIONS],
+              },
               with: { type: "object" },
             },
           },
@@ -288,6 +307,16 @@ export const AUTOMATIONS_SCHEMA = {
         text: { type: "string", minLength: 1 },
         mode: { anyOf: [{ enum: ["steer", "followUp"] }, TEMPLATE] },
         to: { type: "string" },
+      },
+    },
+    suggestReviewersInput: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        limit: {
+          description: "Candidates offered (default 3, at most 5).",
+          anyOf: [{ type: "integer", minimum: 1, maximum: 5 }, TEMPLATE],
+        },
       },
     },
   },

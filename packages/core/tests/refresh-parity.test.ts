@@ -594,7 +594,7 @@ describe("automations config parity (#12, #13, #14)", () => {
     expect(reloaded?.pr).toMatchObject({ reviewRequested: true });
   });
 
-  it("a legacy `movers: []` config writes the shipped files without automations on first run", async () => {
+  it("a legacy `movers: []` config writes the shipped files without task movers on first run", async () => {
     const f = await fixture();
     await f.writeConfig({ movers: [] } as Partial<GlobalConfig>);
     const task = await f.startedTask("Legacy frozen");
@@ -604,16 +604,25 @@ describe("automations config parity (#12, #13, #14)", () => {
     );
     await f.core.commands.refresh();
     expect((await f.core.commands.getTask(task.id))?.phase).toBe("in-progress");
-    for (const file of [
-      "general.yaml",
-      "types/development.yaml",
-      "types/review.yaml",
-    ]) {
+    for (const file of ["types/review.yaml"]) {
       expect(
         await readFile(join(f.stateDir, "automations", file), "utf8"),
         file,
       ).toContain("automations: []");
     }
+    const general = await readFile(
+      join(f.stateDir, "automations", "general.yaml"),
+      "utf8",
+    );
+    expect(general.match(/^ {2}- id: /gm)).toEqual(["  - id: "]);
+    expect(general).toContain("- id: harbormaster-error-inbox");
+    // Only the Jira proposals (inbox items, never a move) ship in development.
+    const development = await readFile(
+      join(f.stateDir, "automations", "types/development.yaml"),
+      "utf8",
+    );
+    expect(development).not.toContain("action: move");
+    expect(development).toContain("id: jira-propose-review");
   });
 
   it("reports unregistered hook names and invalid automations files once, not every tick", async () => {

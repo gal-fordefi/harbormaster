@@ -19,11 +19,13 @@
 //   harbormaster automations list | automations on | automations off | automations check [--task <id>] [--replay <from>]
 //   (`rules ...` and `events --rule` still work for one release and say so on stderr)
 //   harbormaster addons list
+//   harbormaster hold <taskId> [--off]
 //   harbormaster usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]
 //   harbormaster usage refresh <taskId> [--json]
 //   harbormaster doctor [--all-remotes] [--json]
 //   harbormaster open-url <url> [--source plannotator|browser]
 //   harbormaster review [--local|--pr] [--task <id>]
+//   harbormaster target-env [<env> | --clear] [--task <id>] [--json]
 //
 // The inbox / events / automations / addons / usage verbs are the core's user operations
 // (`OPS_CATALOG`, tools/ops.ts) over the same socket, never hand-rolled here.
@@ -183,6 +185,7 @@ function usage(): string {
     "  automations on | automations off          Turn the automations on or off",
     "  automations check [--task <id>] [--replay <from>] [--json]  Dry run over recorded events",
     "  addons list [--json]                      Built-in sources and installed addons",
+    "  hold <taskId> [--off] [--json]            Put a task on hold (PR care leaves it alone); --off releases it",
     "  usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]",
     "                                            Per-task token usage, most tokens first (default: all time); --json exports the rows",
     "  usage refresh <taskId> [--json]           Recompute one task's token usage from its session files",
@@ -190,6 +193,8 @@ function usage(): string {
     "                                            Remotes: only repositories with an active task (max 5), or all with --all-remotes",
     "  open-url <url> [--source plannotator|browser]  Show a loopback URL in this task's tab (exit 1 otherwise)",
     "  review [--local|--pr] [--task <id>]       Start a Plannotator review in the task's session (default: its PR, else local)",
+    "  target-env [<env> | --clear] [--task <id>] [--json]  Show, set or clear where the task's deployment ends",
+    "                                            (an environment id, production / pre / staging, or none = no deployment)",
     "",
   ].join("\n");
 }
@@ -710,8 +715,9 @@ async function runOp(
   flags: Map<string, string>,
   socketPath: string,
   io: CliIo,
+  caller?: ToolCaller,
 ): Promise<number> {
-  const result = await callOp(socketPath, op, args);
+  const result = await callOp(socketPath, op, args, caller);
   io.stdout(
     flags.get("json") === "true"
       ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
@@ -959,21 +965,52 @@ async function runReview(
       "--task <id> is required outside a Harbormaster task session",
     );
   }
-  const result = await callOp(
-    socketPath,
+  return runOp(
     "request_review",
     {
       ...(target ? { target } : {}),
       ...(picked.task ? { task: picked.task } : {}),
     },
+    flags,
+    socketPath,
+    io,
     caller,
   );
-  io.stdout(
-    flags.get("json") === "true"
-      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
-      : `${result.text}\n`,
+}
+
+async function runTargetEnv(
+  argv: readonly string[],
+  socketPath: string,
+  caller: ToolCaller,
+  io: CliIo,
+): Promise<number> {
+  const [first, ...rest] = argv;
+  const env = first && !first.startsWith("--") ? first : undefined;
+  const flags = parseFlags(env ? rest : argv);
+  const picked = pick(flags, ["task", "clear"]);
+  if (picked.clear !== undefined && picked.clear !== "true") {
+    throw new UsageError("--clear takes no value");
+  }
+  if (env && picked.clear) {
+    throw new UsageError("pass <env> or --clear, not both");
+  }
+  if (!picked.task && !caller.taskId) {
+    throw new UsageError(
+      "--task <id> is required outside a Harbormaster task session",
+    );
+  }
+  return runOp(
+    "target_env",
+    {
+      ...(env ? { env } : {}),
+      ...(picked.clear ? { clear: true } : {}),
+      ...(picked.task ? { task: picked.task } : {}),
+    },
+    flags,
+    socketPath,
+    io,
+    caller,
   );
-  return 0;
 }
 
 const IMPORT_USAGE =
@@ -1240,6 +1277,22 @@ export async function main(
         "usage: automations list | automations on | automations off | automations check",
       );
     }
+    if (command === "hold") {
+      const [taskId, ...flagArgs] = rest;
+      if (!taskId || taskId.startsWith("--")) {
+        throw new UsageError("usage: hold <taskId> [--off]");
+      }
+      const flags = parseFlags(flagArgs);
+      const off = flags.has("off");
+      pick(flags, ["off"]);
+      return await runOp(
+        "task_hold",
+        { task: taskId, hold: !off },
+        flags,
+        socketPath,
+        io,
+      );
+    }
     if (command === "doctor") {
       return await runDoctor(parseFlags(rest), socketPath, io);
     }
@@ -1251,6 +1304,9 @@ export async function main(
     }
     if (command === "usage") {
       return await runUsage(rest, socketPath, io);
+    }
+    if (command === "target-env") {
+      return await runTargetEnv(rest, socketPath, caller, io);
     }
     if (command === "addons") {
       const [verb, ...flagArgs] = rest;
