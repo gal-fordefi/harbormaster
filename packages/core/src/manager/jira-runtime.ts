@@ -22,15 +22,19 @@ import type {
 import type { CoreLogger } from "../contracts/logger.js";
 import type { Task } from "../contracts/model.js";
 import type { ConfigAccess, TaskStateAccess } from "../contracts/services.js";
+import { taskSubject } from "../engines/automations/snapshot-diff.js";
 import {
   jiraProgressComment,
   jiraSettings,
   jiraStatusAtOrPast,
-  jiraStatusCategory,
   parseJiraApplyInput,
   pickJiraTransition,
+  resolveJiraStatusCategory,
+  toJiraStatusCategory,
 } from "../engines/jira.js";
 import { JIRA_SOURCE_ID } from "../engines/sources/jira-source.js";
+import { errorMessage, logErrorMessage } from "../utilities/timed.js";
+import { safeAppendAudit } from "./audit-append.js";
 
 export interface JiraRuntimeDependencies {
   /** Absent: no Jira access in this host (the source warns once, Apply fails clearly). */
@@ -45,7 +49,7 @@ export interface JiraRuntimeDependencies {
 }
 
 export class JiraRuntime {
-  private pollRequested = false;
+  private pollPending = false;
 
   constructor(private readonly deps: JiraRuntimeDependencies) {}
 
@@ -55,9 +59,9 @@ export class JiraRuntime {
     if (!jira) return undefined;
     return {
       issue: (site, key) => jira.issue(site, key),
-      pollRequested: () => {
-        const requested = this.pollRequested;
-        this.pollRequested = false;
+      consumePollRequest: () => {
+        const requested = this.pollPending;
+        this.pollPending = false;
         return requested;
       },
     };
@@ -84,10 +88,7 @@ export class JiraRuntime {
       if (input.status) {
         const current = {
           status: issue.status,
-          statusCategory:
-            issue.statusCategory === "unknown"
-              ? jiraStatusCategory(undefined, issue.status)
-              : issue.statusCategory,
+          statusCategory: resolveJiraStatusCategory(issue),
         };
         if (jiraStatusAtOrPast(current, input.status)) {
           done.push(`already ${issue.status}`);
@@ -99,7 +100,7 @@ export class JiraRuntime {
               `no transition from ${issue.status} to ${input.status} (available: ${transitions.map((t) => t.to.name).join(", ") || "none"})`,
             );
           }
-          await jira.transition(site, input.key, { id: transition.id });
+          await jira.transition(site, input.key, transition.id);
           transitionedTo = transition.to.name;
           done.push(`moved ${issue.status} → ${transition.to.name}`);
         }
@@ -114,7 +115,7 @@ export class JiraRuntime {
         done.push("commented");
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       const detail = [...done, `failed: ${message}`].join("; ");
       await this.audit(item, input, "failed", detail, "jira error");
       this.deps.logger?.warn("automations", `jiraApply ${input.key} failed`, {
@@ -122,7 +123,7 @@ export class JiraRuntime {
       });
       throw new Error(`Jira ${input.key}: ${detail}`);
     }
-    this.pollRequested = true;
+    this.pollPending = true;
     const detail = `Jira ${input.key}: ${done.join("; ") || "nothing to do"}`;
     await this.audit(
       item,
@@ -147,12 +148,19 @@ export class JiraRuntime {
     let subjects: Record<string, { facts: Record<string, unknown> }>;
     try {
       subjects = (await this.deps.sourceState.read(JIRA_SOURCE_ID)).subjects;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        this.deps.logger?.warn(
+          "automations",
+          "could not read jira source state for task chips",
+          { error: logErrorMessage(error) },
+        );
+      }
       return false;
     }
     let changed = false;
     for (const task of tasks) {
-      const wanted = taskIssue(subjects[`task/${task.id}`]?.facts);
+      const wanted = taskIssue(subjects[taskSubject(task.id)]?.facts);
       if (JSON.stringify(wanted) === JSON.stringify(task.jira)) continue;
       const patched = await this.deps.tasks.patchTask(task.id, (current) => {
         if (JSON.stringify(wanted) === JSON.stringify(current.jira)) {
@@ -189,7 +197,6 @@ export class JiraRuntime {
     detail: string,
     reason?: string,
   ): Promise<void> {
-    if (!this.deps.audit) return;
     const entry: AuditActionEntry = {
       kind: "action",
       at: this.deps.now().toISOString(),
@@ -205,13 +212,13 @@ export class JiraRuntime {
       detail,
       ...(reason ? { reason } : {}),
     };
-    try {
-      await this.deps.audit.append([entry]);
-    } catch (error) {
-      this.deps.logger?.warn("automations", "could not audit a jiraApply", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    await safeAppendAudit(
+      this.deps.audit,
+      [entry],
+      this.deps.logger,
+      "automations",
+      "could not audit a jiraApply",
+    );
   }
 }
 
@@ -226,17 +233,13 @@ function taskIssue(
   ) {
     return undefined;
   }
-  const category = facts.statusCategory;
   return {
     key: facts.key,
     ...(typeof facts.summary === "string" && facts.summary
       ? { summary: facts.summary }
       : {}),
     status: typeof facts.status === "string" ? facts.status : "",
-    statusCategory:
-      category === "todo" || category === "in-progress" || category === "done"
-        ? category
-        : "unknown",
+    statusCategory: toJiraStatusCategory(facts.statusCategory),
     url: facts.url,
   };
 }

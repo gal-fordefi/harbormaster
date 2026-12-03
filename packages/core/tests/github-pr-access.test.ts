@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   GithubPrAccess,
   STATUS_LOOKUP_TIMEOUT_MS,
-  summarizeFailingChecks,
 } from "../src/access/github-pr-access.js";
+import { summarizeFailingChecks } from "../src/engines/pr-care.js";
 import type { RunOptions } from "../src/utilities/run.js";
 
 const repositoryId = "github.com/acme/widgets";
@@ -781,34 +781,63 @@ describe("PR care facts (docs/pr-ops-port/pr-care.md)", () => {
     expect(
       summarizeFailingChecks([
         // Re-run that passed: the older failure no longer counts.
-        { name: "lint", conclusion: "FAILURE", detailsUrl: run(10) },
-        { name: "lint", conclusion: "SUCCESS", detailsUrl: run(11) },
+        {
+          kind: "check-run",
+          name: "lint",
+          verdict: "FAILURE",
+          url: run(10),
+        },
+        {
+          kind: "check-run",
+          name: "lint",
+          verdict: "SUCCESS",
+          url: run(11),
+        },
         // Re-run that failed again: counted once, newest run id.
-        { name: "test", conclusion: "SUCCESS", detailsUrl: run(10) },
-        { name: "test", conclusion: "TIMED_OUT", detailsUrl: run(100) },
-        { name: "build", conclusion: "STARTUP_FAILURE", detailsUrl: run(99) },
+        {
+          kind: "check-run",
+          name: "test",
+          verdict: "SUCCESS",
+          url: run(10),
+        },
+        {
+          kind: "check-run",
+          name: "test",
+          verdict: "TIMED_OUT",
+          url: run(100),
+        },
+        {
+          kind: "check-run",
+          name: "build",
+          verdict: "STARTUP_FAILURE",
+          url: run(99),
+        },
         // Still running after a failure: not failing yet.
         {
+          kind: "check-run",
           name: "e2e",
-          conclusion: "FAILURE",
-          completedAt: "2026-01-01T00:00:00Z",
+          verdict: "FAILURE",
+          at: "2026-01-01T00:00:00Z",
         },
         {
+          kind: "check-run",
           name: "e2e",
-          conclusion: null,
-          status: "IN_PROGRESS",
-          startedAt: "2026-01-02T00:00:00Z",
+          verdict: "",
+          at: "2026-01-02T00:00:00Z",
         },
         // A skipped matrix placeholder is not a failure.
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal GitHub Actions expression.
-        { name: "deploy (${{ matrix.env }})", conclusion: "CANCELLED" },
         {
-          __typename: "StatusContext",
-          context: "ci/legacy",
-          state: "ERROR",
-          targetUrl: "https://ci.example/1",
+          kind: "check-run",
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal GitHub Actions expression.
+          name: "deploy (${{ matrix.env }})",
+          verdict: "CANCELLED",
         },
-        null,
+        {
+          kind: "status-context",
+          name: "ci/legacy",
+          verdict: "ERROR",
+          url: "https://ci.example/1",
+        },
       ]),
     ).toEqual({
       names: ["build", "ci/legacy", "test"],
@@ -895,8 +924,14 @@ describe("PR care facts (docs/pr-ops-port/pr-care.md)", () => {
     );
     expect(status).toMatchObject({
       mergeable: "conflicting",
-      failingChecks: ["test"],
-      failingRunIds: ["7"],
+      checkContexts: [
+        {
+          kind: "check-run",
+          name: "test",
+          verdict: "FAILURE",
+          url: run(7),
+        },
+      ],
       body: "Do not merge yet",
       unresolvedThreads: 2,
       unresolvedThreadsUntouched: 1,

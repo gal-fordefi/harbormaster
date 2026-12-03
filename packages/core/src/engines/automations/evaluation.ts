@@ -9,13 +9,14 @@
 // `createTask` / `message` runs. A thrown condition or action is a no-op
 // plus a warning.
 
-import type {
-  Automation,
-  AutomationActionSpec,
-  AutomationFile,
-  AutomationVariables,
-  CloudEvent,
-  StageMoveActionInput,
+import {
+  type Automation,
+  type AutomationActionSpec,
+  type AutomationFile,
+  type AutomationVariables,
+  BUILTIN_AUTOMATION_ACTIONS,
+  type CloudEvent,
+  type StageMoveActionInput,
 } from "../../contracts/automations.js";
 import type { DeploymentStageConfig, Task } from "../../contracts/model.js";
 import type {
@@ -100,13 +101,7 @@ export interface EvaluationContext {
   callJs(reference: string, argument: unknown): Promise<unknown>;
 }
 
-const BUILTIN_ACTIONS = new Set([
-  "move",
-  "inbox",
-  "createTask",
-  "message",
-  "suggestReviewers",
-]);
+const BUILTIN_ACTIONS = new Set<string>(BUILTIN_AUTOMATION_ACTIONS);
 
 /**
  * Every (automation, event) pair whose `on` matches and whose condition

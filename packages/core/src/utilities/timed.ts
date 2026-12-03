@@ -12,13 +12,30 @@ import type {
 
 const MAX_ERROR_LENGTH = 600;
 
+/** Plain error message string from an unknown thrown value. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** First line of an error message, suitable for short warnings and logs. */
+export function firstErrorLine(error: unknown): string {
+  const text = errorMessage(error);
+  return text.split("\n", 1)[0] ?? text;
+}
+
+/** Cut `text` to `maxLength` characters, appending an ellipsis when truncated. */
+export function truncateText(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
 /**
  * An error's message on one line, bounded (never a stack). Multi-line git
  * errors keep their lines joined with " / "; an over-long one keeps its
  * head and its tail, where git puts the `fatal:` reason.
  */
 export function logErrorMessage(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorMessage(error);
   const line = text
     .split("\n")
     .map((part) => part.trim())

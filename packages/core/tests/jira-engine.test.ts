@@ -243,6 +243,9 @@ describe("settings, transitions, apply input, comment", () => {
     });
     expect(normalizeSiteUrl("http://acme.atlassian.net")).toBeUndefined();
     expect(normalizeSiteUrl("https://u:p@acme.atlassian.net")).toBeUndefined();
+    expect(normalizeSiteUrl("https://acme.atlassian.net:8443")).toBeUndefined();
+    expect(normalizeSiteUrl("https://evil.example")).toBeUndefined();
+    expect(normalizeSiteUrl("https://atlassian.net")).toBeUndefined();
     expect(normalizeSiteUrl("not a url")).toBeUndefined();
   });
 

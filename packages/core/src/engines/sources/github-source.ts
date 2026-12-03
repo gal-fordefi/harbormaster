@@ -10,6 +10,7 @@
 // docs/pr-ops-port/reviewers.md). Auth is `gh`'s.
 
 import type {
+  JsonSchema,
   SearchedPullRequest,
   Snapshot,
   Source,
@@ -18,20 +19,19 @@ import type {
 } from "../../contracts/automations.js";
 import type { ReviewRequestHit } from "../../contracts/reviewers.js";
 import {
-  DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS,
-  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS,
-  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED,
-  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
-  DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
-  DEFAULT_GITHUB_REVIEWER_BOTS,
-  DEFAULT_GITHUB_REVIEWER_EXCLUDE,
-  DEFAULT_GITHUB_REVIEWER_FALLBACK,
   DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
   DEFAULT_GITHUB_WATCH_MENTIONS,
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
+  SETTINGS_DESCRIPTION,
 } from "../../contracts/settings.js";
+import { isPollDue } from "../../utilities/poll.js";
+import { errorMessage } from "../../utilities/timed.js";
 import { taskSubject } from "../automations/snapshot-diff.js";
-import { blockerLines, DEFAULT_BLOCKER_PATTERNS } from "../pr-care.js";
+import {
+  blockerLines,
+  DEFAULT_BLOCKER_PATTERNS,
+  summarizeFailingChecks,
+} from "../pr-care.js";
 import {
   reviewRequestFilterSettings,
   reviewRequestSkipReason,
@@ -45,58 +45,28 @@ const UNBOUND_ENTITIES = {
   mention: "is:pr is:open mentions:@me",
 } as const;
 
-/** The github source's review-request filter and reviewer-suggestion settings. */
-const REVIEWER_SETTINGS_SCHEMA = {
-  reviewRequestsSkipDrafts: {
-    type: "boolean",
-    title: "Ignore review requests on drafts",
-    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_DRAFTS,
-  },
-  reviewRequestsSkipReviewed: {
-    type: "boolean",
-    title: "Ignore pull requests I already reviewed",
-    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_REVIEWED,
-    description: "At their latest commit.",
-  },
-  reviewRequestsSkipTeamOnly: {
-    type: "boolean",
-    title: "Only direct review requests",
-    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
-    description: "Ignore requests that reach you through a team or CODEOWNERS.",
-  },
-  reviewRequestsSkipTeamWhenReviewed: {
-    type: "boolean",
-    title: "Skip team requests someone else reviewed",
-    default: DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
-  },
-  reviewRequestsMaxAgeDays: {
-    type: "integer",
-    title: "Ignore inactive review requests after (days)",
-    minimum: 0,
-    maximum: 365,
-    default: DEFAULT_GITHUB_REVIEW_REQUESTS_MAX_AGE_DAYS,
-    description: "0 keeps them all.",
-  },
-  reviewerExclude: {
-    type: "string",
-    title: "Never suggest as reviewers",
-    default: DEFAULT_GITHUB_REVIEWER_EXCLUDE,
-    description: "Comma-separated GitHub logins.",
-  },
-  reviewerBots: {
-    type: "string",
-    title: "Bot accounts",
-    default: DEFAULT_GITHUB_REVIEWER_BOTS,
-    description: "Comma-separated GitHub logins treated as bots.",
-  },
-  reviewerFallback: {
-    type: "string",
-    title: "Fallback reviewers",
-    default: DEFAULT_GITHUB_REVIEWER_FALLBACK,
-    description:
-      "Comma-separated GitHub logins suggested when history names nobody.",
-  },
-} as const;
+const GITHUB_SETTINGS_PREFIX = "sources.github.settings.";
+
+/** Derive the reviewer/filter properties of `githubSource.settingsSchema` from `SETTINGS_DESCRIPTION` (single source of truth). */
+function reviewerSettingsSchema(): Record<string, JsonSchema> {
+  const properties: Record<string, JsonSchema> = {};
+  for (const setting of SETTINGS_DESCRIPTION) {
+    if (!setting.key.startsWith(GITHUB_SETTINGS_PREFIX)) continue;
+    const prop = setting.key.slice(GITHUB_SETTINGS_PREFIX.length);
+    if (!prop.startsWith("reviewRequests") && !prop.startsWith("reviewer")) {
+      continue;
+    }
+    properties[prop] = {
+      type: setting.type,
+      title: setting.title,
+      ...(setting.min !== undefined ? { minimum: setting.min } : {}),
+      ...(setting.max !== undefined ? { maximum: setting.max } : {}),
+      ...(setting.default !== null ? { default: setting.default } : {}),
+      description: setting.help,
+    };
+  }
+  return properties;
+}
 
 export const githubSource: Source = {
   id: GITHUB_SOURCE_ID,
@@ -126,7 +96,7 @@ export const githubSource: Source = {
         default: DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
         description: "Minimum time between review-request/mention searches.",
       },
-      ...REVIEWER_SETTINGS_SCHEMA,
+      ...reviewerSettingsSchema(),
       blockerPatterns: {
         type: "array",
         items: { type: "string" },
@@ -183,6 +153,10 @@ export function pullRequestFacts(
     status.title !== undefined || status.body !== undefined
       ? blockerLines(status.title, status.body, patterns)
       : undefined;
+  const failing =
+    status.checkContexts !== undefined
+      ? summarizeFailingChecks(status.checkContexts)
+      : undefined;
   const state =
     status.state === "MERGED"
       ? "merged"
@@ -220,8 +194,8 @@ export function pullRequestFacts(
       (status.humanReviewSubmitted ?? status.reviewSubmitted),
     // PR care (docs/pr-ops-port/pr-care.md).
     mergeable: status.mergeable ?? null,
-    failingChecks: status.failingChecks ?? null,
-    failingRunIds: status.failingRunIds ?? null,
+    failingChecks: failing?.names ?? status.failingChecks ?? null,
+    failingRunIds: failing?.runIds ?? status.failingRunIds ?? null,
     unresolvedThreadsUntouched: status.unresolvedThreadsUntouched ?? null,
     blocked: blockers ? blockers.length > 0 : null,
   };
@@ -251,14 +225,13 @@ async function unboundSnapshots(ctx: SourceContext): Promise<Snapshot[]> {
       ? ctx.settings.searchIntervalMs
       : DEFAULT_GITHUB_SEARCH_INTERVAL_MS;
   const now = ctx.now();
-  const due =
-    !cursor.lastSearchAt ||
-    now.getTime() - Date.parse(cursor.lastSearchAt) >= interval;
   const keep = (entity: string): Snapshot[] =>
     ctx.previous
       .filter((entry) => entry.entity === entity)
       .map((entry) => ({ ...entry, stale: true }));
-  if (!due) return wanted.flatMap(keep);
+  if (!isPollDue(cursor.lastSearchAt, now, interval)) {
+    return wanted.flatMap(keep);
+  }
 
   const snapshots: Snapshot[] = [];
   let searched = false;
@@ -292,7 +265,7 @@ async function unboundSnapshots(ctx: SourceContext): Promise<Snapshot[]> {
       }
     } catch (error) {
       ctx.warn(
-        `GitHub ${entity === "reviewRequest" ? "review-request" : "mention"} search failed: ${error instanceof Error ? error.message : String(error)}`,
+        `GitHub ${entity === "reviewRequest" ? "review-request" : "mention"} search failed: ${errorMessage(error)}`,
       );
       snapshots.push(...keep(entity));
     }

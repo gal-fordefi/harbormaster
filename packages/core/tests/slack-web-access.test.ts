@@ -170,6 +170,46 @@ describe("SlackWebAccess verbs", () => {
     expect(calls.filter((c) => c.url.includes("users.info"))).toHaveLength(1);
   });
 
+  it("userName retries after transient failures but caches missing_scope", async () => {
+    let userCalls = 0;
+    const { slack } = access((call) => {
+      if (call.url.includes("users.info")) {
+        userCalls += 1;
+        if (call.url.includes("U_MISSING")) {
+          return { body: { ok: false, error: "missing_scope" } };
+        }
+        return userCalls === 1
+          ? { status: 500, body: { ok: false } }
+          : {
+              body: { ok: true, user: { profile: { display_name: "Alice" } } },
+            };
+      }
+      return {
+        body: {
+          ok: true,
+          messages: [
+            { ts: "1.0", user: "U_TEMP", text: "first" },
+            { ts: "2.0", user: "U_MISSING", text: "second" },
+          ],
+        },
+      };
+    });
+    const first = await slack.threadReplies({
+      channelId: "C0A",
+      threadTs: "1.0",
+    });
+    expect(first.messages[0]?.userName).toBeUndefined();
+    expect(first.messages[1]?.userName).toBeUndefined();
+    const second = await slack.threadReplies({
+      channelId: "C0A",
+      threadTs: "1.0",
+    });
+    expect(second.messages[0]?.userName).toBe("Alice");
+    expect(second.messages[1]?.userName).toBeUndefined();
+    // U_TEMP called twice (retried after 500), U_MISSING called once (cached).
+    expect(userCalls).toBe(3);
+  });
+
   it("postMessage posts JSON to chat.postMessage in the thread and fetches the permalink", async () => {
     const { slack, calls } = access((call) =>
       call.url.includes("chat.postMessage")

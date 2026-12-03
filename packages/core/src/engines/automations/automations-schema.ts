@@ -4,6 +4,11 @@
 // keeps the two identical); this module is what core validates against on
 // load (one sub-schema per file scope, sharing the definitions).
 
+import {
+  AUTOMATION_INBOX_BUTTON_ACTIONS,
+  BUILTIN_AUTOMATION_ACTIONS,
+} from "../../contracts/automations.js";
+
 const TEMPLATE = { type: "string", pattern: "^\\$\\{[\\s\\S]+\\}$" } as const;
 
 const ID_PATTERN = "^[a-z0-9][a-z0-9-]*$";
@@ -166,13 +171,7 @@ export const AUTOMATIONS_SCHEMA = {
         action: {
           anyOf: [
             {
-              enum: [
-                "move",
-                "inbox",
-                "createTask",
-                "message",
-                "suggestReviewers",
-              ],
+              enum: [...BUILTIN_AUTOMATION_ACTIONS],
             },
             { $ref: "#/definitions/jsRef" },
           ],
@@ -274,14 +273,7 @@ export const AUTOMATIONS_SCHEMA = {
             properties: {
               label: { type: "string", minLength: 1 },
               action: {
-                enum: [
-                  "openTask",
-                  "createTask",
-                  "dismiss",
-                  "snooze",
-                  "jiraApply",
-                  "requestReviewers",
-                ],
+                enum: [...AUTOMATION_INBOX_BUTTON_ACTIONS],
               },
               with: { type: "object" },
             },

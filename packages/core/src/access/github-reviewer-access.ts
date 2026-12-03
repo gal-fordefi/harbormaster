@@ -12,11 +12,15 @@ import type {
   ReviewerRequest,
   ReviewRequestHit,
 } from "../contracts/reviewers.js";
+import {
+  defaultGhExecute,
+  githubHostnameArgs,
+  githubOwnerAndName,
+  githubRepoParts,
+} from "../utilities/github-repo-id.js";
 import { LruMap } from "../utilities/lru-map.js";
-import { run } from "../utilities/run.js";
+import { normalizeRemoteIdentity } from "../utilities/remote-identity.js";
 import type { Execute } from "./github-pr-access.js";
-
-const GH_COMMAND_ENV = "HARBORMASTER_GH_COMMAND";
 
 /** A PR's reviewers change by the minute: keep them briefly. */
 const DETAIL_TTL_MS = 60_000;
@@ -65,13 +69,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
   );
 
   constructor(
-    private readonly execute: Execute = (command, args, cwd, options) =>
-      run(
-        command === "gh" ? process.env[GH_COMMAND_ENV] || "gh" : command,
-        args,
-        cwd,
-        options,
-      ),
+    private readonly execute: Execute = defaultGhExecute,
     private readonly now: () => number = () => Date.now(),
   ) {}
 
@@ -93,7 +91,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
     repositoryId: string,
     options: { author?: string; limit: number },
   ): Promise<ReviewerHistoryPullRequest[]> {
-    const { owner, name } = ownerAndName(repositoryId);
+    const { owner, name } = githubOwnerAndName(repositoryId);
     if (options.author !== undefined && !LOGIN.test(options.author)) {
       throw new Error(`Not a GitHub login: ${options.author}`);
     }
@@ -124,7 +122,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
     paths: readonly string[],
     perPath: number,
   ): Promise<ReviewerHistoryPullRequest[]> {
-    const { owner, name } = ownerAndName(repositoryId);
+    const { owner, name } = githubOwnerAndName(repositoryId);
     const wanted = [
       ...new Set(
         paths
@@ -190,7 +188,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
   }
 
   async codeOwners(repositoryId: string): Promise<string | undefined> {
-    const { owner, name } = ownerAndName(repositoryId);
+    const { owner, name } = githubOwnerAndName(repositoryId);
     return this.memoized(
       `codeowners:${repositoryId}`,
       HISTORY_TTL_MS,
@@ -300,10 +298,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
           !review.login.endsWith("[bot]"),
       );
       hits.push({
-        repository: node.repository.url
-          .replace(/^[a-z]+:\/\//i, "")
-          .replace(/\/$/, "")
-          .toLowerCase(),
+        repository: normalizeRemoteIdentity(node.repository.url),
         number: node.number,
         url: node.url,
         title: node.title ?? "",
@@ -352,7 +347,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
     if (!Number.isInteger(pullRequest) || pullRequest <= 0) {
       throw new Error(`Not a pull request number: ${pullRequest}`);
     }
-    const { path, host } = repoParts(repositoryId);
+    const { path, host } = githubRepoParts(repositoryId);
     await this.execute("gh", [
       "api",
       "-X",
@@ -360,7 +355,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
       `repos/${path}/pulls/${pullRequest}/requested_reviewers`,
       ...users.flatMap((user) => ["-f", `reviewers[]=${user}`]),
       ...teams.flatMap((team) => ["-f", `team_reviewers[]=${team}`]),
-      ...hostnameArgs(host),
+      ...githubHostnameArgs(host),
     ]);
     this.memo.delete(`detail:${repositoryId}:${pullRequest}`);
   }
@@ -369,7 +364,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
     repositoryId: string,
     pullRequest: number,
   ): Promise<PullRequestDetail> {
-    const { owner, name } = ownerAndName(repositoryId);
+    const { owner, name } = githubOwnerAndName(repositoryId);
     return this.memoized(
       `detail:${repositoryId}:${pullRequest}`,
       DETAIL_TTL_MS,
@@ -479,7 +474,7 @@ export class GithubReviewerAccess implements ReviewerAccess {
         "-F",
         `${key}=${value}`,
       ]),
-      ...hostnameArgs(repoParts(repositoryId).host),
+      ...githubHostnameArgs(repositoryId),
     ]);
     const data = (JSON.parse(output) as { data?: T }).data;
     if (!data) throw new Error("Unexpected GitHub GraphQL payload: no data");
@@ -530,30 +525,4 @@ function historyList(
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(Math.trunc(value) || min, min), max);
-}
-
-function repoParts(repositoryId: string): { host: string; path: string } {
-  const parts = repositoryId.split("/");
-  if (parts.length < 3 || !parts[1] || !parts[2]) {
-    throw new Error(
-      `Cannot derive owner/repo from repository id: ${repositoryId}`,
-    );
-  }
-  return { host: parts[0] ?? "", path: parts.slice(1).join("/") };
-}
-
-function ownerAndName(repositoryId: string): { owner: string; name: string } {
-  const [owner, ...rest] = repoParts(repositoryId).path.split("/");
-  const name = rest.join("/");
-  if (!owner || !name) {
-    throw new Error(
-      `Cannot derive owner/repo from repository id: ${repositoryId}`,
-    );
-  }
-  return { owner, name };
-}
-
-/** `gh api` takes the host as a flag; github.com is gh's own default. */
-function hostnameArgs(host: string): string[] {
-  return !host || host === "github.com" ? [] : ["--hostname", host];
 }

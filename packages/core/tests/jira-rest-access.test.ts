@@ -231,14 +231,11 @@ describe("JiraRestAccess", () => {
         to: { name: "Done", statusCategory: "done" },
       },
     ]);
-    await jira.transition(SITE, "HM-1", { name: "done" });
-    await jira.transition(SITE, "HM-1", { id: "11" });
+    await jira.transition(SITE, "HM-1", "31");
+    await jira.transition(SITE, "HM-1", "11");
     expect(
       fake.calls.filter((c) => c.method === "POST").map((c) => c.body),
     ).toEqual([{ transition: { id: "31" } }, { transition: { id: "11" } }]);
-    await expect(jira.transition(SITE, "HM-1", { name: "QA" })).rejects.toThrow(
-      'no transition to "QA" (available: In Review, Done)',
-    );
     expect(
       await jira.comment(
         SITE,

@@ -715,8 +715,9 @@ async function runOp(
   flags: Map<string, string>,
   socketPath: string,
   io: CliIo,
+  caller?: ToolCaller,
 ): Promise<number> {
-  const result = await callOp(socketPath, op, args);
+  const result = await callOp(socketPath, op, args, caller);
   io.stdout(
     flags.get("json") === "true"
       ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
@@ -964,21 +965,17 @@ async function runReview(
       "--task <id> is required outside a Harbormaster task session",
     );
   }
-  const result = await callOp(
-    socketPath,
+  return runOp(
     "request_review",
     {
       ...(target ? { target } : {}),
       ...(picked.task ? { task: picked.task } : {}),
     },
+    flags,
+    socketPath,
+    io,
     caller,
   );
-  io.stdout(
-    flags.get("json") === "true"
-      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
-      : `${result.text}\n`,
-  );
-  return 0;
 }
 
 async function runTargetEnv(
@@ -1002,22 +999,18 @@ async function runTargetEnv(
       "--task <id> is required outside a Harbormaster task session",
     );
   }
-  const result = await callOp(
-    socketPath,
+  return runOp(
     "target_env",
     {
       ...(env ? { env } : {}),
       ...(picked.clear ? { clear: true } : {}),
       ...(picked.task ? { task: picked.task } : {}),
     },
+    flags,
+    socketPath,
+    io,
     caller,
   );
-  io.stdout(
-    flags.get("json") === "true"
-      ? `${JSON.stringify(result.details ?? {}, null, 2)}\n`
-      : `${result.text}\n`,
-  );
-  return 0;
 }
 
 const IMPORT_USAGE =

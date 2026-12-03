@@ -36,6 +36,9 @@ import {
   signGateItemData,
   signGateProgress,
 } from "../engines/sign-gate.js";
+import { errorMessage } from "../utilities/timed.js";
+
+const SHORT_SHA_LENGTH = 12;
 
 export interface SignGateRuntimeDeps {
   tasks: Pick<TaskStateAccess, "getTask">;
@@ -125,14 +128,31 @@ export class SignGateRuntime {
   }
 
   /**
-   * A pressed `signAndPush` button: what the user's pane runs. Refuses when
+   * A pressed `signAndPush` button: what the user's pane runs. Re-validates
+   * the live task binding and message-file path before planning. Refuses when
    * the commit was already pushed or nothing is staged any more; a commit
    * made but not pushed (a failed push) plans the push alone.
    */
   async plan(item: InboxItem, button: InboxButton): Promise<SignAndPushPlan> {
     const data = readSignAndPushData(button.with);
-    if (!data) {
+    if (!data || (item.taskId && item.taskId !== data.taskId)) {
       throw new Error(`Inbox item ${item.id}: signAndPush needs its proposal`);
+    }
+    const [task, binding] = await Promise.all([
+      this.deps.tasks.getTask(data.taskId),
+      this.deps.bindings.getBindingForTask(data.taskId),
+    ]);
+    const expectedMessageFile = this.deps.messages.path(data.taskId);
+    if (
+      !task ||
+      task.phase === "done" ||
+      task.branch !== data.branch ||
+      binding?.worktreePath !== data.worktreePath ||
+      data.messageFile !== expectedMessageFile
+    ) {
+      throw new Error(
+        `Proposal for ${data.branch} is stale or invalid: the task's worktree, branch, or message file no longer matches.`,
+      );
     }
     const [headCommit, remoteCommit, staged] = await Promise.all([
       this.deps.staging.headCommit(data.worktreePath),
@@ -189,7 +209,7 @@ export class SignGateRuntime {
         await this.deps.messages.remove(data.taskId);
         this.deps.logger.info(
           "git",
-          `task ${data.taskId}: signed commit ${headCommit.slice(0, 12)} pushed`,
+          `task ${data.taskId}: signed commit ${headCommit.slice(0, SHORT_SHA_LENGTH)} pushed`,
           { taskId: data.taskId, branch: data.branch },
         );
         const task = await this.deps.tasks.getTask(data.taskId);
@@ -198,7 +218,7 @@ export class SignGateRuntime {
         this.deps.logger.warn(
           "git",
           `sign & push check failed for task ${data.taskId}`,
-          { error: error instanceof Error ? error.message : String(error) },
+          { error: errorMessage(error) },
         );
       }
     }

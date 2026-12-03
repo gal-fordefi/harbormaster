@@ -14,8 +14,15 @@ import type {
   Snapshot,
   Source,
   SourceContext,
+  SourceServices,
 } from "../../contracts/automations.js";
-import type { JiraIssue } from "../../contracts/jira.js";
+import {
+  JIRA_KEYCHAIN_SERVICE,
+  JiraAuthError,
+  type JiraIssue,
+  JiraRateLimitError,
+  type JiraSite,
+} from "../../contracts/jira.js";
 import {
   DEFAULT_JIRA_COMMENT_ON_DONE,
   DEFAULT_JIRA_DONE_STATUS,
@@ -23,13 +30,16 @@ import {
   DEFAULT_JIRA_REVIEW_STATUS,
 } from "../../contracts/settings.js";
 import { forEachConcurrently } from "../../utilities/concurrency.js";
+import { isPollDue } from "../../utilities/poll.js";
+import { errorMessage } from "../../utilities/timed.js";
 import { taskSubject } from "../automations/snapshot-diff.js";
 import {
   detectJiraKeys,
   type JiraSourceSettings,
   jiraProposalFacts,
   jiraSettings,
-  jiraStatusCategory,
+  resolveJiraStatusCategory,
+  toJiraStatusCategory,
 } from "../jira.js";
 
 export const JIRA_SOURCE_ID = "jira";
@@ -64,8 +74,7 @@ export const jiraSource: Source = {
       email: {
         type: "string",
         title: "Atlassian account email",
-        description:
-          "The account the API token belongs to (or HARBORMASTER_JIRA_EMAIL). The token lives in the keychain (service harbormaster-jira) or HARBORMASTER_JIRA_TOKEN, never here.",
+        description: `The account the API token belongs to (or HARBORMASTER_JIRA_EMAIL). The token lives in the keychain (service ${JIRA_KEYCHAIN_SERVICE}) or HARBORMASTER_JIRA_TOKEN, never here.`,
       },
       projectKeys: {
         type: "array",
@@ -115,7 +124,7 @@ export const jiraSource: Source = {
       }
       return [];
     }
-    const site = {
+    const site: JiraSite = {
       siteUrl: settings.siteUrl,
       ...(settings.email ? { email: settings.email } : {}),
     };
@@ -127,47 +136,17 @@ export const jiraSource: Source = {
         .map((entry) => [entry.subject, entry.facts]),
     );
     const due =
-      jira.pollRequested?.() === true ||
-      !cursor.lastPollAt ||
-      now.getTime() - Date.parse(cursor.lastPollAt) >= settings.pollIntervalMs;
+      jira.consumePollRequest?.() === true ||
+      isPollDue(cursor.lastPollAt, now, settings.pollIntervalMs);
 
-    const issues = new Map<string, Record<string, unknown>>();
-    const wanted: Array<{ taskId: string; key: string }> = [];
-    for (const [taskId, key] of keys) {
-      const cached = previous.get(taskSubject(taskId));
-      if (!due && cached?.key === key) {
-        issues.set(taskId, cached);
-      } else if (due || !cursor.failing) {
-        wanted.push({ taskId, key });
-      } else if (cached?.key === key) {
-        issues.set(taskId, cached);
-      }
-    }
-
-    let failure: string | undefined;
-    await forEachConcurrently(
+    const { issues, wanted } = selectDueTasks(keys, previous, due, cursor);
+    const failure = await fetchJiraIssues(
       wanted,
-      FETCH_CONCURRENCY,
-      async ({ taskId, key }) => {
-        const cached = previous.get(taskSubject(taskId));
-        if (failure) {
-          if (cached?.key === key) issues.set(taskId, cached);
-          return;
-        }
-        try {
-          const issue = await jira.issue(site, key);
-          if (issue) issues.set(taskId, issueFacts(issue));
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          if (cached?.key === key) issues.set(taskId, cached);
-          if (isWholePollFailure(error)) {
-            failure ??= message;
-          } else {
-            ctx.warn(`Jira ${key}: ${message}`);
-          }
-        }
-      },
+      site,
+      jira,
+      previous,
+      issues,
+      (message) => ctx.warn(message),
     );
     if (failure) ctx.warn(`Jira: ${failure}`);
 
@@ -199,6 +178,65 @@ export const jiraSource: Source = {
   },
 };
 
+function selectDueTasks(
+  keys: ReadonlyMap<string, string>,
+  previous: ReadonlyMap<string, Record<string, unknown>>,
+  due: boolean,
+  cursor: JiraCursor,
+): {
+  issues: Map<string, Record<string, unknown>>;
+  wanted: Array<{ taskId: string; key: string }>;
+} {
+  const issues = new Map<string, Record<string, unknown>>();
+  const wanted: Array<{ taskId: string; key: string }> = [];
+  for (const [taskId, key] of keys) {
+    const cached = previous.get(taskSubject(taskId));
+    if (!due && cached?.key === key) {
+      issues.set(taskId, cached);
+    } else if (due || !cursor.failing) {
+      wanted.push({ taskId, key });
+    } else if (cached?.key === key) {
+      issues.set(taskId, cached);
+    }
+  }
+  return { issues, wanted };
+}
+
+async function fetchJiraIssues(
+  wanted: ReadonlyArray<{ taskId: string; key: string }>,
+  site: JiraSite,
+  jira: NonNullable<SourceServices["jira"]>,
+  previous: ReadonlyMap<string, Record<string, unknown>>,
+  issues: Map<string, Record<string, unknown>>,
+  warn: (message: string) => void,
+): Promise<string | undefined> {
+  let failure: string | undefined;
+  await forEachConcurrently(
+    wanted,
+    FETCH_CONCURRENCY,
+    async ({ taskId, key }) => {
+      const cached = previous.get(taskSubject(taskId));
+      if (failure) {
+        if (cached?.key === key) issues.set(taskId, cached);
+        return;
+      }
+      try {
+        const issue = await jira.issue(site, key);
+        if (issue) issues.set(taskId, issueFacts(issue));
+      } catch (error) {
+        const message = errorMessage(error);
+        if (cached?.key === key) issues.set(taskId, cached);
+        if (isWholePollFailure(error)) {
+          failure ??= message;
+        } else {
+          warn(`Jira ${key}: ${message}`);
+        }
+      }
+    },
+  );
+  return failure;
+}
+
 /**
  * Each task's issue key: detected from its PR title (when this tick
  * observed it), branch and title; a task whose PR title is not observed
@@ -225,10 +263,7 @@ function taskKeys(
 
 /** Credentials and rate limits fail every key alike: stop the poll, warn once. */
 function isWholePollFailure(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.name === "JiraAuthError" || error.name === "JiraRateLimitError")
-  );
+  return error instanceof JiraAuthError || error instanceof JiraRateLimitError;
 }
 
 /** The diffable facts of one issue (absent values are `null`, never missing). */
@@ -237,10 +272,7 @@ export function issueFacts(issue: JiraIssue): Record<string, unknown> {
     key: issue.key,
     summary: issue.summary,
     status: issue.status,
-    statusCategory:
-      issue.statusCategory === "unknown"
-        ? jiraStatusCategory(undefined, issue.status)
-        : issue.statusCategory,
+    statusCategory: resolveJiraStatusCategory(issue),
     priority: issue.priority ?? null,
     assignee: issue.assignee ?? null,
     issueType: issue.issueType ?? null,
@@ -266,12 +298,7 @@ function withProposals(
     environments,
     {
       status: typeof facts.status === "string" ? facts.status : "",
-      statusCategory:
-        facts.statusCategory === "todo" ||
-        facts.statusCategory === "in-progress" ||
-        facts.statusCategory === "done"
-          ? facts.statusCategory
-          : "unknown",
+      statusCategory: toJiraStatusCategory(facts.statusCategory),
     },
     settings,
   );

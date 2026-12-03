@@ -6,6 +6,18 @@
 // manager/jira-runtime.ts.
 
 /** Where an issue lives: the Jira Cloud site and the account that reads it. */
+export const JIRA_KEYCHAIN_SERVICE = "harbormaster-jira";
+
+/** The Jira credentials were missing or rejected (HTTP 401 / 403). */
+export class JiraAuthError extends Error {
+  override readonly name = "JiraAuthError";
+}
+
+/** Jira answered 429 and asked for a longer wait than we hold a refresh for. */
+export class JiraRateLimitError extends Error {
+  override readonly name = "JiraRateLimitError";
+}
+
 export interface JiraSite {
   /** `https://acme.atlassian.net` (no trailing slash). */
   siteUrl: string;
@@ -58,18 +70,10 @@ export interface JiraAccess {
   /** The issue, or `undefined` when it does not exist (or is not visible). */
   issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
   transitions(site: JiraSite, key: string): Promise<JiraTransition[]>;
-  /** Run a transition by id, or by its name / target status name (case-insensitive). */
-  transition(
-    site: JiraSite,
-    key: string,
-    transition: { id: string } | { name: string },
-  ): Promise<void>;
-  /** Add a comment: markdown-ish text (converted to ADF) or an ADF document. */
-  comment(
-    site: JiraSite,
-    key: string,
-    body: string | JiraAdfDocument,
-  ): Promise<{ id: string }>;
+  /** Run a transition by id (resolved by `pickJiraTransition` in `engines/jira.ts`). */
+  transition(site: JiraSite, key: string, transitionId: string): Promise<void>;
+  /** Add a comment (markdown-ish text, converted to ADF by the access layer). */
+  comment(site: JiraSite, key: string, body: string): Promise<{ id: string }>;
 }
 
 /** The task's issue as the board shows it (`Task.jira`, synced from the `jira` source's facts). */

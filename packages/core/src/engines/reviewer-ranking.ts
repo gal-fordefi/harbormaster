@@ -40,6 +40,16 @@ export const DEFAULT_REVIEWER_BOTS: readonly string[] = [
 export const DEFAULT_REVIEWER_SUGGESTIONS = 3;
 export const MAX_REVIEWER_SUGGESTIONS = 5;
 
+const DEFAULT_HISTORY_PATHS = 4;
+const DEFAULT_FILE_LIST_LIMIT = 2;
+const DEFAULT_PR_REFS_LIMIT = 2;
+const MAX_FORMATTED_DIRS = 2;
+const ENGAGED_REVIEW_BASE_SCORE = 1_000;
+const OWNER_FILE_WEIGHT = 4;
+const OWNER_SUBDIR_WEIGHT = 2;
+const OWNER_TOPDIR_WEIGHT = 1;
+const OWNER_AUTHOR_MULTIPLIER = 2;
+
 export const REVIEWER_TIER = {
   engaged: 1,
   authorFiles: 2,
@@ -77,6 +87,34 @@ export interface ReviewerRankingInput {
   limit?: number;
 }
 
+type EligibilityCheck = (login: string | undefined) => login is string;
+type OfferCandidate = (candidate: ReviewerCandidate) => void;
+
+/** Build an eligibility predicate excluding the author, bots (`[bot]` + defaults + extras), and `exclude`. */
+export function buildReviewerEligibility(options: {
+  author?: string;
+  bots?: readonly string[];
+  exclude?: readonly string[];
+}): EligibilityCheck {
+  const author = (options.author ?? "").toLowerCase();
+  const bots = new Set(
+    [...DEFAULT_REVIEWER_BOTS, ...(options.bots ?? [])].map((b) =>
+      b.toLowerCase(),
+    ),
+  );
+  const excluded = new Set((options.exclude ?? []).map((e) => e.toLowerCase()));
+  return (login: string | undefined): login is string => {
+    if (!login) return false;
+    const lower = login.toLowerCase();
+    return (
+      lower !== author &&
+      !bots.has(lower) &&
+      !lower.endsWith("[bot]") &&
+      !excluded.has(lower)
+    );
+  };
+}
+
 /** `(sub_dirs_2level, top_dirs_1level)` of some paths (PR Ops `_meaningful_dirs`). */
 export function meaningfulDirs(paths: Iterable<string>): {
   subDirs: Set<string>;
@@ -101,7 +139,10 @@ export function meaningfulDirs(paths: Iterable<string>): {
  * busiest 2-level directories, then top directories, then (for root-level
  * changes) the files themselves; at most `max`.
  */
-export function historyPaths(files: readonly string[], max = 4): string[] {
+export function historyPaths(
+  files: readonly string[],
+  max = DEFAULT_HISTORY_PATHS,
+): string[] {
   const counts = new Map<string, number>();
   const bump = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
   const subs: string[] = [];
@@ -130,7 +171,10 @@ export function historyPaths(files: readonly string[], max = 4): string[] {
 }
 
 /** Up to `limit` file labels in backticks (last two segments), PR Ops `_fmt_file_list`. */
-export function formatFileList(paths: readonly string[], limit = 2): string {
+export function formatFileList(
+  paths: readonly string[],
+  limit = DEFAULT_FILE_LIST_LIMIT,
+): string {
   const unique = [...new Set(paths)].sort();
   if (unique.length === 0) return "";
   const shown = unique.slice(0, limit).map((path) => {
@@ -146,7 +190,7 @@ export function formatFileList(paths: readonly string[], limit = 2): string {
 /** ` (#12, #9)`: the newest `limit` PR numbers, PR Ops `_fmt_pr_refs`. */
 export function formatPullRequestRefs(
   numbers: readonly number[],
-  limit = 2,
+  limit = DEFAULT_PR_REFS_LIMIT,
 ): string {
   const unique = [...new Set(numbers.filter((n) => n > 0))].sort(
     (a, b) => b - a,
@@ -160,7 +204,7 @@ export function formatPullRequestRefs(
 
 function formatDirs(dirs: readonly string[]): string {
   return [...new Set([...dirs].sort())]
-    .slice(0, 2)
+    .slice(0, MAX_FORMATTED_DIRS)
     .map((dir) => `\`${dir}/\``)
     .join(", ");
 }
@@ -186,6 +230,15 @@ class Tallies {
   }
 }
 
+interface OwnerRecord {
+  score: number;
+  prs: number[];
+  authoredFiles: string[];
+  approvedFiles: string[];
+  authoredDirs: string[];
+  approvedDirs: string[];
+}
+
 /** Ranked reviewer candidates for one PR (best first). */
 export function rankReviewers(
   input: ReviewerRankingInput,
@@ -194,29 +247,16 @@ export function rankReviewers(
     Math.max(Math.trunc(input.limit ?? DEFAULT_REVIEWER_SUGGESTIONS), 1),
     MAX_REVIEWER_SUGGESTIONS,
   );
-  const author = input.author.toLowerCase();
-  const bots = new Set(
-    [...DEFAULT_REVIEWER_BOTS, ...(input.bots ?? [])].map((b) =>
-      b.toLowerCase(),
-    ),
-  );
-  const excluded = new Set((input.exclude ?? []).map((e) => e.toLowerCase()));
-  const eligible = (login: string | undefined): login is string => {
-    if (!login) return false;
-    const lower = login.toLowerCase();
-    return (
-      lower !== author &&
-      !bots.has(lower) &&
-      !lower.endsWith("[bot]") &&
-      !excluded.has(lower)
-    );
-  };
-
+  const eligible = buildReviewerEligibility({
+    author: input.author,
+    ...(input.bots ? { bots: input.bots } : {}),
+    ...(input.exclude ? { exclude: input.exclude } : {}),
+  });
   const fileSet = new Set(input.files.filter(Boolean));
-  const { subDirs, topDirs } = meaningfulDirs(fileSet);
+  const targetDirs = meaningfulDirs(fileSet);
   const repoShort = input.repository.split("/").pop() || input.repository;
   const ranked = new Map<string, ReviewerCandidate>();
-  const offer = (candidate: ReviewerCandidate) => {
+  const offer: OfferCandidate = (candidate) => {
     const key = candidate.login.toLowerCase();
     const existing = ranked.get(key);
     if (
@@ -228,9 +268,43 @@ export function rankReviewers(
     }
   };
 
-  // 1. Already engaged on this PR: the newest review first, then commenters.
-  const reviews = [...(input.reviews ?? [])].reverse();
-  reviews.forEach((review, index) => {
+  rankEngaged(input.reviews, input.commenters, eligible, offer);
+  const authorRepo = rankAuthorHistory(
+    input.authorHistory ?? [],
+    fileSet,
+    targetDirs,
+    eligible,
+    offer,
+  );
+  rankRepoOwners(input.repoHistory ?? [], fileSet, targetDirs, eligible, offer);
+  rankCodeOwners(input.codeOwners, fileSet, eligible, offer);
+  for (const [login, tally] of authorRepo.byLogin) {
+    offer({
+      login,
+      tier: REVIEWER_TIER.authorRepo,
+      score: tally.count,
+      reason: `approved ${yourPrs(tally.count)} in \`${repoShort}\`${formatPullRequestRefs(tally.prs)}`,
+    });
+  }
+
+  const list = [...ranked.values()].sort(
+    (a, b) =>
+      a.tier - b.tier ||
+      b.score - a.score ||
+      a.login.toLowerCase().localeCompare(b.login.toLowerCase()),
+  );
+  if (list.length > 0) return list.slice(0, limit);
+  return rankFallback(input.fallback ?? [], repoShort, limit, eligible);
+}
+
+/** Tier 1: reviewers already engaged on this PR (newest review first, then commenters). */
+function rankEngaged(
+  reviews: readonly PullRequestReviewEntry[] | undefined,
+  commenters: readonly string[] | undefined,
+  eligible: EligibilityCheck,
+  offer: OfferCandidate,
+): void {
+  [...(reviews ?? [])].reverse().forEach((review, index) => {
     if (!eligible(review.login)) return;
     if (review.state !== "CHANGES_REQUESTED" && review.state !== "COMMENTED") {
       return;
@@ -238,14 +312,14 @@ export function rankReviewers(
     offer({
       login: review.login,
       tier: REVIEWER_TIER.engaged,
-      score: 1000 - index,
+      score: ENGAGED_REVIEW_BASE_SCORE - index,
       reason:
         review.state === "CHANGES_REQUESTED"
           ? "already requested changes on this PR"
           : "already left review comments on this PR",
     });
   });
-  for (const login of input.commenters ?? []) {
+  for (const login of commenters ?? []) {
     if (!eligible(login)) continue;
     offer({
       login,
@@ -254,20 +328,32 @@ export function rankReviewers(
       reason: "already commented on this PR",
     });
   }
+}
 
-  // 2-4 and 7. Approvers of the author's merged PRs.
+/** Tiers 2–4 (same files / subdirs / top dirs) plus Tier 7 tallies (repo-wide approvers). */
+function rankAuthorHistory(
+  history: readonly ReviewerHistoryPullRequest[],
+  fileSet: ReadonlySet<string>,
+  targetDirs: { subDirs: ReadonlySet<string>; topDirs: ReadonlySet<string> },
+  eligible: EligibilityCheck,
+  offer: OfferCandidate,
+): Tallies {
   const authorFiles = new Tallies();
   const authorSubs = new Tallies();
   const authorTops = new Tallies();
   const authorRepo = new Tallies();
-  for (const pr of input.authorHistory ?? []) {
+  for (const pr of history) {
     const approvers = [...new Set(pr.approvers.filter(eligible))];
     if (approvers.length === 0) continue;
     const prFiles = new Set(pr.files);
     const dirs = meaningfulDirs(prFiles);
     const hitFiles = [...prFiles].filter((file) => fileSet.has(file));
-    const hitSubs = [...dirs.subDirs].filter((dir) => subDirs.has(dir));
-    const hitTops = [...dirs.topDirs].filter((dir) => topDirs.has(dir));
+    const hitSubs = [...dirs.subDirs].filter((dir) =>
+      targetDirs.subDirs.has(dir),
+    );
+    const hitTops = [...dirs.topDirs].filter((dir) =>
+      targetDirs.topDirs.has(dir),
+    );
     for (const login of approvers) {
       authorRepo.add(login, 1, pr.number, []);
       if (hitFiles.length) authorFiles.add(login, 1, pr.number, hitFiles);
@@ -296,124 +382,132 @@ export function rankReviewers(
       });
     }
   }
+  return authorRepo;
+}
 
-  // 5. Recent owners (authors and approvers) of the files across the repository.
-  if (fileSet.size > 0) {
-    const owners = new Map<
-      string,
-      {
-        score: number;
-        prs: number[];
-        authoredFiles: string[];
-        approvedFiles: string[];
-        authoredDirs: string[];
-        approvedDirs: string[];
-      }
-    >();
-    const entry = (login: string) => {
-      const existing = owners.get(login);
-      if (existing) return existing;
-      const created = {
-        score: 0,
-        prs: [] as number[],
-        authoredFiles: [] as string[],
-        approvedFiles: [] as string[],
-        authoredDirs: [] as string[],
-        approvedDirs: [] as string[],
-      };
-      owners.set(login, created);
-      return created;
+/** Tier 5: recent owners (authors x2, approvers x1) of touched files or directories across the repo. */
+function rankRepoOwners(
+  history: readonly ReviewerHistoryPullRequest[],
+  fileSet: ReadonlySet<string>,
+  targetDirs: { subDirs: ReadonlySet<string>; topDirs: ReadonlySet<string> },
+  eligible: EligibilityCheck,
+  offer: OfferCandidate,
+): void {
+  if (fileSet.size === 0) return;
+  const owners = new Map<string, OwnerRecord>();
+  const getOrCreate = (login: string): OwnerRecord => {
+    const existing = owners.get(login);
+    if (existing) return existing;
+    const created: OwnerRecord = {
+      score: 0,
+      prs: [],
+      authoredFiles: [],
+      approvedFiles: [],
+      authoredDirs: [],
+      approvedDirs: [],
     };
-    const seen = new Set<number>();
-    for (const pr of input.repoHistory ?? []) {
-      if (seen.has(pr.number)) continue;
-      seen.add(pr.number);
-      const prFiles = new Set(pr.files);
-      const dirs = meaningfulDirs(prFiles);
-      const hitFiles = [...prFiles].filter((file) => fileSet.has(file)).sort();
-      const hitSubs = [...dirs.subDirs]
-        .filter((dir) => subDirs.has(dir))
-        .sort();
-      const hitTops = [...dirs.topDirs]
-        .filter((dir) => topDirs.has(dir))
-        .sort();
-      if (!hitFiles.length && !hitSubs.length && !hitTops.length) continue;
-      const weight = hitFiles.length ? 4 : hitSubs.length ? 2 : 1;
-      const dirLabels = hitSubs.length ? hitSubs : hitTops;
-      if (eligible(pr.author)) {
-        const owner = entry(pr.author);
-        owner.score += weight * 2;
-        owner.prs.push(pr.number);
-        if (hitFiles.length) owner.authoredFiles.push(...hitFiles);
-        else owner.authoredDirs.push(...dirLabels);
-      }
-      for (const login of new Set(pr.approvers)) {
-        if (!eligible(login)) continue;
-        const owner = entry(login);
-        owner.score += weight;
-        owner.prs.push(pr.number);
-        if (hitFiles.length) owner.approvedFiles.push(...hitFiles);
-        else owner.approvedDirs.push(...dirLabels);
-      }
+    owners.set(login, created);
+    return created;
+  };
+  const seen = new Set<number>();
+  for (const pr of history) {
+    if (seen.has(pr.number)) continue;
+    seen.add(pr.number);
+    const prFiles = new Set(pr.files);
+    const dirs = meaningfulDirs(prFiles);
+    const hitFiles = [...prFiles].filter((file) => fileSet.has(file)).sort();
+    const hitSubs = [...dirs.subDirs]
+      .filter((dir) => targetDirs.subDirs.has(dir))
+      .sort();
+    const hitTops = [...dirs.topDirs]
+      .filter((dir) => targetDirs.topDirs.has(dir))
+      .sort();
+    if (!hitFiles.length && !hitSubs.length && !hitTops.length) continue;
+    const weight = hitFiles.length
+      ? OWNER_FILE_WEIGHT
+      : hitSubs.length
+        ? OWNER_SUBDIR_WEIGHT
+        : OWNER_TOPDIR_WEIGHT;
+    const dirLabels = hitSubs.length ? hitSubs : hitTops;
+    if (eligible(pr.author)) {
+      const owner = getOrCreate(pr.author);
+      owner.score += weight * OWNER_AUTHOR_MULTIPLIER;
+      owner.prs.push(pr.number);
+      if (hitFiles.length) owner.authoredFiles.push(...hitFiles);
+      else owner.authoredDirs.push(...dirLabels);
     }
-    for (const [login, owner] of owners) {
-      const refs = formatPullRequestRefs(owner.prs);
-      let reason: string;
-      if (owner.authoredFiles.length && owner.approvedFiles.length) {
-        reason = `recently authored and reviewed changes to ${formatFileList([...owner.authoredFiles, ...owner.approvedFiles])}${refs}`;
-      } else if (owner.authoredFiles.length) {
-        reason = `recently authored changes to ${formatFileList(owner.authoredFiles)}${refs}`;
-      } else if (owner.approvedFiles.length) {
-        reason = `recently reviewed changes to ${formatFileList(owner.approvedFiles)}${refs}`;
-      } else if (owner.authoredDirs.length && owner.approvedDirs.length) {
-        reason = `recently worked on and reviewed ${formatDirs([...owner.authoredDirs, ...owner.approvedDirs])}${refs}`;
-      } else if (owner.authoredDirs.length) {
-        reason = `recently authored changes in ${formatDirs(owner.authoredDirs)}${refs}`;
-      } else {
-        reason = `recently reviewed changes in ${formatDirs(owner.approvedDirs)}${refs}`;
-      }
-      offer({ login, tier: REVIEWER_TIER.owners, score: owner.score, reason });
+    for (const login of new Set(pr.approvers)) {
+      if (!eligible(login)) continue;
+      const owner = getOrCreate(login);
+      owner.score += weight;
+      owner.prs.push(pr.number);
+      if (hitFiles.length) owner.approvedFiles.push(...hitFiles);
+      else owner.approvedDirs.push(...dirLabels);
     }
   }
-
-  // 6. CODEOWNERS.
-  if (input.codeOwners?.length) {
-    const owned = new Map<string, string[]>();
-    for (const file of fileSet) {
-      for (const login of codeOwnersFor(input.codeOwners, file).users) {
-        if (!eligible(login)) continue;
-        owned.set(login, [...(owned.get(login) ?? []), file]);
-      }
-    }
-    for (const [login, files] of owned) {
-      offer({
-        login,
-        tier: REVIEWER_TIER.codeOwners,
-        score: files.length,
-        reason: `code owner of ${formatFileList(files)}`,
-      });
-    }
-  }
-
-  for (const [login, tally] of authorRepo.byLogin) {
+  for (const [login, owner] of owners) {
     offer({
       login,
-      tier: REVIEWER_TIER.authorRepo,
-      score: tally.count,
-      reason: `approved ${yourPrs(tally.count)} in \`${repoShort}\`${formatPullRequestRefs(tally.prs)}`,
+      tier: REVIEWER_TIER.owners,
+      score: owner.score,
+      reason: formatOwnerReason(owner),
     });
   }
+}
 
-  const list = [...ranked.values()].sort(
-    (a, b) =>
-      a.tier - b.tier ||
-      b.score - a.score ||
-      a.login.toLowerCase().localeCompare(b.login.toLowerCase()),
-  );
-  if (list.length > 0) return list.slice(0, limit);
+function formatOwnerReason(owner: OwnerRecord): string {
+  const refs = formatPullRequestRefs(owner.prs);
+  if (owner.authoredFiles.length && owner.approvedFiles.length) {
+    return `recently authored and reviewed changes to ${formatFileList([...owner.authoredFiles, ...owner.approvedFiles])}${refs}`;
+  }
+  if (owner.authoredFiles.length) {
+    return `recently authored changes to ${formatFileList(owner.authoredFiles)}${refs}`;
+  }
+  if (owner.approvedFiles.length) {
+    return `recently reviewed changes to ${formatFileList(owner.approvedFiles)}${refs}`;
+  }
+  if (owner.authoredDirs.length && owner.approvedDirs.length) {
+    return `recently worked on and reviewed ${formatDirs([...owner.authoredDirs, ...owner.approvedDirs])}${refs}`;
+  }
+  if (owner.authoredDirs.length) {
+    return `recently authored changes in ${formatDirs(owner.authoredDirs)}${refs}`;
+  }
+  return `recently reviewed changes in ${formatDirs(owner.approvedDirs)}${refs}`;
+}
 
-  // 8. Strictly last resort.
-  return [...new Set((input.fallback ?? []).filter(eligible))]
+/** Tier 6: CODEOWNERS for the changed files. */
+function rankCodeOwners(
+  rules: readonly CodeOwnersRule[] | undefined,
+  fileSet: ReadonlySet<string>,
+  eligible: EligibilityCheck,
+  offer: OfferCandidate,
+): void {
+  if (!rules?.length) return;
+  const owned = new Map<string, string[]>();
+  for (const file of fileSet) {
+    for (const login of codeOwnersFor(rules, file).users) {
+      if (!eligible(login)) continue;
+      owned.set(login, [...(owned.get(login) ?? []), file]);
+    }
+  }
+  for (const [login, files] of owned) {
+    offer({
+      login,
+      tier: REVIEWER_TIER.codeOwners,
+      score: files.length,
+      reason: `code owner of ${formatFileList(files)}`,
+    });
+  }
+}
+
+/** Tier 8: configured fallback reviewers, strictly when nothing else ranked. */
+function rankFallback(
+  fallback: readonly string[],
+  repoShort: string,
+  limit: number,
+  eligible: EligibilityCheck,
+): ReviewerCandidate[] {
+  return [...new Set(fallback.filter(eligible))]
     .slice(0, limit)
     .map((login, index) => ({
       login,

@@ -11,7 +11,11 @@ import type {
   SourceContext,
   SourceServices,
 } from "../src/contracts/automations.js";
-import type { JiraIssue, JiraSite } from "../src/contracts/jira.js";
+import {
+  JiraAuthError,
+  type JiraIssue,
+  type JiraSite,
+} from "../src/contracts/jira.js";
 import type { Task } from "../src/contracts/model.js";
 import { toAutomationTaskView } from "../src/engines/automations/views.js";
 import { jiraSource } from "../src/engines/sources/jira-source.js";
@@ -72,7 +76,7 @@ class FakeJira {
         if (this.fail) throw this.fail;
         return this.issues.get(key);
       },
-      pollRequested: () => {
+      consumePollRequest: () => {
         const requested = this.repoll;
         this.repoll = false;
         return requested;
@@ -312,11 +316,9 @@ describe("jira source", () => {
     const jira = new FakeJira();
     jira.issues.set("HM-12", issue());
     const first = await run({ tasks: [task()], jira });
-    const auth = new Error(
+    jira.fail = new JiraAuthError(
       "Jira rejected the credentials for me@acme.dev (HTTP 401)",
     );
-    auth.name = "JiraAuthError";
-    jira.fail = auth;
     const failing = await run({
       tasks: [task(), task({ id: "t2", branch: "x/HM-13" })],
       jira,

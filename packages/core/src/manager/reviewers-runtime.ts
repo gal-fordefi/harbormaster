@@ -7,6 +7,7 @@
 // supplies the inbox and config), like the automations runtime.
 
 import type { InboxButton, InboxItem } from "../contracts/inbox.js";
+import type { CoreLogger } from "../contracts/logger.js";
 import type { GlobalConfig, Task } from "../contracts/model.js";
 import type {
   RequestReviewersButtonInput,
@@ -16,12 +17,13 @@ import type {
 } from "../contracts/reviewers.js";
 import { parseCodeOwners } from "../engines/codeowners.js";
 import {
-  DEFAULT_REVIEWER_BOTS,
+  buildReviewerEligibility,
   DEFAULT_REVIEWER_SUGGESTIONS,
   historyPaths,
   parseLoginList,
   rankReviewers,
 } from "../engines/reviewer-ranking.js";
+import { errorMessage, logErrorMessage } from "../utilities/timed.js";
 import type { ActionProvenance, ActionResult } from "./automations-runtime.js";
 
 /** History sizes, PR Ops' own (`--limit 25` for the author, `30` repo-wide). */
@@ -35,6 +37,14 @@ export interface ReviewersRuntimeDependencies {
   config(): Promise<GlobalConfig>;
   listInbox(): Promise<InboxItem[]>;
   addInboxItem(fields: Omit<InboxItem, "id" | "createdAt">): Promise<InboxItem>;
+  logger?: CoreLogger;
+}
+
+interface GatheredHistory {
+  files: string[];
+  authorHistory: ReviewerHistoryPullRequest[];
+  repoHistory: ReviewerHistoryPullRequest[];
+  codeOwners?: string;
 }
 
 export class ReviewersRuntime {
@@ -64,16 +74,13 @@ export class ReviewersRuntime {
     }
     const settings = (await this.deps.config()).sources?.github?.settings ?? {};
     const bots = parseLoginList(settings.reviewerBots);
-    const botSet = new Set(
-      [...DEFAULT_REVIEWER_BOTS, ...bots].map((login) => login.toLowerCase()),
-    );
 
     let state: Awaited<ReturnType<ReviewerAccess["pullRequestReviewers"]>>;
     try {
       state = await access.pullRequestReviewers(repository, pr.number);
     } catch (error) {
       return skipped(
-        `GitHub lookup failed: ${describe(error)}`,
+        `GitHub lookup failed: ${errorMessage(error)}`,
         "github error",
       );
     }
@@ -84,70 +91,35 @@ export class ReviewersRuntime {
       return skipped("reviewers are already requested", "has reviewers");
     }
     const author = state.author ?? "";
-    const human = (login: string) =>
-      login !== author &&
-      !login.endsWith("[bot]") &&
-      !botSet.has(login.toLowerCase());
-    if (state.reviews.some((review) => human(review.login))) {
+    const isHumanReviewer = buildReviewerEligibility({ author, bots });
+    if (state.reviews.some((review) => isHumanReviewer(review.login))) {
       return skipped("someone already reviewed it", "has reviewers");
     }
 
-    const [files, authorHistory, recent, codeOwners] = await Promise.allSettled(
-      [
-        access.changedFiles(repository, pr.number),
-        author
-          ? access.mergedPullRequests(repository, {
-              author,
-              limit: AUTHOR_HISTORY_LIMIT,
-            })
-          : Promise.resolve([]),
-        access.mergedPullRequests(repository, { limit: REPO_HISTORY_LIMIT }),
-        access.codeOwners(repository),
-      ] as const,
+    const gathered = await this.gatherHistory(
+      access,
+      repository,
+      pr.number,
+      author,
     );
-    const changed = files.status === "fulfilled" ? files.value : [];
-    let touching: PromiseSettledResult<ReviewerHistoryPullRequest[]> = {
-      status: "fulfilled",
-      value: [],
-    };
-    if (changed.length > 0) {
-      [touching] = await Promise.allSettled([
-        access.mergedPullRequestsTouching(
-          repository,
-          historyPaths(changed),
-          COMMITS_PER_PATH,
-        ),
-      ]);
-    }
-    const lookups = [
-      files,
-      authorHistory,
-      recent,
-      codeOwners,
-      ...(changed.length > 0 ? [touching] : []),
-    ];
-    const failure = lookups.find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    if (lookups.every((result) => result.status === "rejected") && failure) {
+    if ("error" in gathered) {
       return skipped(
-        `GitHub lookups failed: ${describe(failure.reason)}`,
+        `GitHub lookups failed: ${gathered.error}`,
         "github error",
       );
     }
 
-    const value = <T>(result: PromiseSettledResult<T>, fallback: T): T =>
-      result.status === "fulfilled" ? result.value : fallback;
-    const ownersText = value(codeOwners, undefined);
     const candidates = rankReviewers({
       repository,
       author,
-      files: changed,
+      files: gathered.files,
       reviews: state.reviews,
       commenters: state.commenters,
-      authorHistory: value(authorHistory, []),
-      repoHistory: [...value(touching, []), ...value(recent, [])],
-      ...(ownersText ? { codeOwners: parseCodeOwners(ownersText) } : {}),
+      authorHistory: gathered.authorHistory,
+      repoHistory: gathered.repoHistory,
+      ...(gathered.codeOwners
+        ? { codeOwners: parseCodeOwners(gathered.codeOwners) }
+        : {}),
       bots,
       exclude: parseLoginList(settings.reviewerExclude),
       fallback: parseLoginList(settings.reviewerFallback),
@@ -206,7 +178,80 @@ export class ReviewersRuntime {
     return [...(parsed.reviewers ?? []), ...(parsed.teams ?? [])];
   }
 
-  /** One suggestion per PR: any earlier item, open or resolved (Dismiss is final for that PR). */
+  private async gatherHistory(
+    access: ReviewerAccess,
+    repository: string,
+    pullRequest: number,
+    author: string,
+  ): Promise<GatheredHistory | { error: string }> {
+    const [files, authorHistory, recent, codeOwners] = await Promise.allSettled(
+      [
+        access.changedFiles(repository, pullRequest),
+        author
+          ? access.mergedPullRequests(repository, {
+              author,
+              limit: AUTHOR_HISTORY_LIMIT,
+            })
+          : Promise.resolve([]),
+        access.mergedPullRequests(repository, { limit: REPO_HISTORY_LIMIT }),
+        access.codeOwners(repository),
+      ] as const,
+    );
+    const changed = files.status === "fulfilled" ? files.value : [];
+    let touching: PromiseSettledResult<ReviewerHistoryPullRequest[]> = {
+      status: "fulfilled",
+      value: [],
+    };
+    if (changed.length > 0) {
+      [touching] = await Promise.allSettled([
+        access.mergedPullRequestsTouching(
+          repository,
+          historyPaths(changed),
+          COMMITS_PER_PATH,
+        ),
+      ]);
+    }
+    const namedLookups: Array<[string, PromiseSettledResult<unknown>]> = [
+      ["changedFiles", files],
+      ["authorHistory", authorHistory],
+      ["recentMerged", recent],
+      ["codeOwners", codeOwners],
+      ...(changed.length > 0
+        ? ([["touchingHistory", touching]] as Array<
+            [string, PromiseSettledResult<unknown>]
+          >)
+        : []),
+    ];
+    for (const [label, result] of namedLookups) {
+      if (result.status === "rejected") {
+        this.deps.logger?.warn(
+          "github",
+          `reviewer history lookup (${label}) failed for ${repository}#${pullRequest}`,
+          { error: logErrorMessage(result.reason) },
+        );
+      }
+    }
+    const firstFailure = namedLookups.find(
+      ([, result]) => result.status === "rejected",
+    )?.[1] as PromiseRejectedResult | undefined;
+    if (
+      namedLookups.every(([, result]) => result.status === "rejected") &&
+      firstFailure
+    ) {
+      return { error: errorMessage(firstFailure.reason) };
+    }
+    const value = <T>(result: PromiseSettledResult<T>, fallback: T): T =>
+      result.status === "fulfilled" ? result.value : fallback;
+    const ownersText = value(codeOwners, undefined);
+    return {
+      files: changed,
+      authorHistory: value(authorHistory, []),
+      repoHistory: [...value(touching, []), ...value(recent, [])],
+      ...(ownersText ? { codeOwners: ownersText } : {}),
+    };
+  }
+
+  /** One suggestion per PR: any earlier item, open or resolved (Dismiss or Request is final for that PR). */
   private async alreadySuggested(
     taskId: string,
     pullRequest: number,
@@ -254,8 +299,4 @@ function parseRequestInput(input: unknown): RequestReviewersButtonInput {
 
 function skipped(detail: string, reason: string): ActionResult {
   return { outcome: "skipped", detail, reason };
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

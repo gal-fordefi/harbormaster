@@ -11,6 +11,7 @@
 // the pre-rename names as deprecated aliases.
 
 import type { ErrorSignalAccess } from "./errors.js";
+import type { PullRequestCheckContext } from "./github.js";
 import type { JiraIssue, JiraSite } from "./jira.js";
 import type {
   PullRequestRole,
@@ -198,8 +199,8 @@ export interface SourceServices {
   /** Jira Cloud reads behind the `jira` source; absent in hosts without Jira access (the source then warns once). */
   jira?: {
     issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
-    /** Whether a `jiraApply` asked for a fresh poll since the last call (consumes the request). */
-    pollRequested?(): boolean;
+    /** Returns whether a `jiraApply` asked for a fresh poll since the last call, clearing the flag. */
+    consumePollRequest?(): boolean;
   };
 }
 
@@ -232,6 +233,7 @@ export interface SourcePullRequestFacts {
   /** The PR's title, when the lookup reported it (the `jira` source reads issue keys from it; PR care reads blocker patterns). */
   title?: string;
   mergeable?: "mergeable" | "conflicting" | "unknown";
+  checkContexts?: readonly PullRequestCheckContext[];
   failingChecks?: string[];
   failingRunIds?: string[];
   unresolvedThreadsUntouched?: number;
@@ -434,6 +436,31 @@ export interface StageMoveActionInput {
   outcome?: "completed" | "dropped";
 }
 
+/** Built-in automation action names (canonical single source for schema, engine, and runtime). */
+export const BUILTIN_AUTOMATION_ACTIONS = [
+  "move",
+  "inbox",
+  "createTask",
+  "message",
+  "suggestReviewers",
+] as const;
+
+export type BuiltinAutomationAction =
+  (typeof BUILTIN_AUTOMATION_ACTIONS)[number];
+
+/** Inbox button actions allowed inside YAML `inbox` automation actions. */
+export const AUTOMATION_INBOX_BUTTON_ACTIONS = [
+  "openTask",
+  "createTask",
+  "dismiss",
+  "snooze",
+  "jiraApply",
+  "requestReviewers",
+] as const;
+
+export type AutomationInboxButtonAction =
+  (typeof AUTOMATION_INBOX_BUTTON_ACTIONS)[number];
+
 /** `inbox` action input. */
 export interface InboxActionInput {
   title: string;
@@ -447,13 +474,7 @@ export interface InboxActionInput {
   dedupeKey?: string;
   buttons?: Array<{
     label: string;
-    action:
-      | "openTask"
-      | "createTask"
-      | "dismiss"
-      | "snooze"
-      | "jiraApply"
-      | "requestReviewers";
+    action: AutomationInboxButtonAction;
     with?: Record<string, unknown>;
   }>;
 }

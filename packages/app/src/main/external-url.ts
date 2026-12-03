@@ -4,9 +4,37 @@
 // an arbitrary renderer-supplied string to `shell.openExternal` (file://,
 // custom protocol handlers, javascript:, ... are all launch vectors). Only
 // plain https links on github.com — or on the GitHub (Enterprise) host of a
-// repository discovered under the code root — are allowed.
+// repository discovered under the code root, or the configured Jira site —
+// are allowed.
 
 const ALLOWED_HOST = "github.com";
+const MAX_EXTERNAL_URL_CHARS = 2048;
+
+/** Parse a plain `https://` URL with default port and no userinfo; `undefined` otherwise. */
+function parsePlainHttpsUrl(value: unknown): URL | undefined {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_EXTERNAL_URL_CHARS
+  ) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== ""
+  ) {
+    return undefined;
+  }
+  return parsed;
+}
 
 /**
  * GitHub-ish hosts (github.com, `*github*` Enterprise Server hosts,
@@ -30,21 +58,7 @@ export function githubHostsFromRepositoryIds(
  * so the Jira chip can open issues; `undefined` unless it is a plain https URL.
  */
 export function jiraHostFromSiteUrl(siteUrl: unknown): string | undefined {
-  if (typeof siteUrl !== "string" || !siteUrl) return undefined;
-  try {
-    const parsed = new URL(siteUrl);
-    if (
-      parsed.protocol !== "https:" ||
-      parsed.port !== "" ||
-      parsed.username !== "" ||
-      parsed.password !== ""
-    ) {
-      return undefined;
-    }
-    return parsed.hostname;
-  } catch {
-    return undefined;
-  }
+  return parsePlainHttpsUrl(siteUrl)?.hostname;
 }
 
 /** Whether `value` is an https URL on github.com (or one of `extraHosts`) that is safe to hand to `shell.openExternal`. */
@@ -52,24 +66,13 @@ export function isAllowedExternalUrl(
   value: unknown,
   extraHosts: readonly string[] = [],
 ): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 2048) {
-    return false;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return false;
-  }
+  const parsed = parsePlainHttpsUrl(value);
+  if (!parsed || typeof value !== "string") return false;
   const host = [ALLOWED_HOST, ...extraHosts].find(
     (candidate) => candidate === parsed.hostname,
   );
   return (
     host !== undefined &&
-    parsed.protocol === "https:" &&
-    parsed.port === "" &&
-    parsed.username === "" &&
-    parsed.password === "" &&
     // Reject anything URL normalization had to rewrite (stray whitespace,
     // backslashes, ...): the string we open must be the string we checked.
     value.startsWith(`https://${host}/`)

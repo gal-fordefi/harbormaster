@@ -189,7 +189,44 @@ describe("shipped Jira proposal automations", () => {
             event: "merged",
             prUrl: "https://github.com/acme/widgets/pull/7",
             prNumber: 7,
+            prTitle: "Fix login",
             repository: "github.com/acme/widgets",
+          },
+        },
+        { label: "Dismiss", action: "dismiss" },
+      ],
+    });
+  });
+
+  it("the landed done proposal keeps prUrl from task.pr even after githubSource drops done tasks", async () => {
+    const actions = await plan(
+      [event("jira.issue.proposeDoneChanged", { from: false, to: true })],
+      task({
+        phase: "done",
+        stage: "done",
+        outcome: "completed",
+        pr: {
+          number: 7,
+          url: "https://github.com/acme/widgets/pull/7",
+          state: "merged",
+        },
+      }),
+      {
+        jira: { ...ISSUE, proposeDone: true, doneTrigger: "landed" },
+        github: {},
+      },
+    );
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.with).toMatchObject({
+      buttons: [
+        {
+          action: "jiraApply",
+          with: {
+            key: "HM-12",
+            event: "landed",
+            prUrl: "https://github.com/acme/widgets/pull/7",
+            prNumber: 7,
+            prTitle: "Fix login",
           },
         },
         { label: "Dismiss", action: "dismiss" },

@@ -247,4 +247,29 @@ describe("Slack outbox through createCore", () => {
     });
     expect(item.body).toContain("Slack is not connected yet");
   });
+
+  it("rejects slackSend if the persisted button channelId is invalid", async () => {
+    const { item } = await core.commands.draftSlackReply({
+      text: "hello",
+      channelId: "C024BE91L",
+    });
+    const inboxPath = join(root, "state", "inbox", "items.json");
+    const { readFile } = await import("node:fs/promises");
+    const raw = JSON.parse(await readFile(inboxPath, "utf8")) as {
+      items: Array<{
+        id: string;
+        buttons: Array<{ with?: Record<string, unknown> }>;
+      }>;
+    };
+    const entry = raw.items.find((candidate) => candidate.id === item.id);
+    if (entry?.buttons[0]?.with) {
+      entry.buttons[0].with.channelId = "../bad";
+    }
+    await writeFile(inboxPath, JSON.stringify(raw, null, 2));
+
+    await expect(
+      core.commands.resolveInboxItem(item.id, { buttonId: "send" }),
+    ).rejects.toThrow(/valid channelId/);
+    expect(slack.posts).toEqual([]);
+  });
 });

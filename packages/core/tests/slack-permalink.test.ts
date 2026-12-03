@@ -3,9 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  buildSlackPermalink,
   cleanSlackText,
-  findSlackPermalinks,
   normalizeSlackTs,
   parseSlackPermalink,
   slackTsToIso,
@@ -83,48 +81,6 @@ describe("parseSlackPermalink", () => {
     expect(
       parseSlackPermalink("https://acme.slack.com/team/U0123ABC"),
     ).toBeUndefined();
-  });
-});
-
-describe("findSlackPermalinks", () => {
-  it("finds every distinct link in order", () => {
-    const text = [
-      "first https://acme.slack.com/archives/C0B/p1712345678000002",
-      "then https://acme.slack.com/archives/C0A/p1712345678000001",
-      "again https://acme.slack.com/archives/C0B/p1712345678000002",
-    ].join("\n");
-    expect(findSlackPermalinks(text).map((link) => link.channelId)).toEqual([
-      "C0B",
-      "C0A",
-    ]);
-  });
-});
-
-describe("buildSlackPermalink", () => {
-  it("round-trips with the parser, adding thread_ts for a reply", () => {
-    const root = buildSlackPermalink({
-      workspace: "acme",
-      channelId: "c0a",
-      messageTs: "1712345678.000001",
-    });
-    expect(root).toBe("https://acme.slack.com/archives/C0A/p1712345678000001");
-    const reply = buildSlackPermalink({
-      workspace: "acme",
-      channelId: "C0A",
-      messageTs: "1712345699.000002",
-      threadTs: "1712345678.000001",
-    });
-    expect(parseSlackPermalink(reply)).toMatchObject({
-      messageTs: "1712345699.000002",
-      threadTs: "1712345678.000001",
-    });
-    expect(
-      buildSlackPermalink({
-        workspace: "",
-        channelId: "C0A",
-        messageTs: "1.2",
-      }),
-    ).toBe("");
   });
 });
 

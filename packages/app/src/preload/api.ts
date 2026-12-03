@@ -127,6 +127,7 @@ export type {
   ImportItemsInput,
   ImportItemsResult,
   InboxButton,
+  InboxButtonAction,
   InboxItem,
   InboxPriorityInput,
   KnownLocation,

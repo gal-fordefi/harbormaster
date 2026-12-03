@@ -10,29 +10,37 @@
 // timeout; network failures keep their cause so the connectivity classifier
 // (engines/connectivity.ts) recognizes them.
 
-import type {
-  SlackAccess,
-  SlackIdentity,
-  SlackPostInput,
-  SlackPostResult,
-  SlackThreadLocation,
-  SlackThreadMessage,
-  SlackThreadReplies,
+import {
+  SLACK_KEYCHAIN_SERVICE,
+  type SlackAccess,
+  type SlackIdentity,
+  type SlackPostInput,
+  type SlackPostResult,
+  type SlackThreadLocation,
+  type SlackThreadMessage,
+  type SlackThreadReplies,
 } from "../contracts/slack.js";
-import { tryRun } from "../utilities/run.js";
+import { delay, parseRetryAfterMs } from "../utilities/http-retry.js";
+import { readKeychainPassword } from "../utilities/keychain.js";
+import { LruMap } from "../utilities/lru-map.js";
 import { describeFetchError } from "./http-version-access.js";
 
-/** Keychain generic-password service the token is stored under. */
-export const SLACK_KEYCHAIN_SERVICE = "harbormaster-slack";
+export { SLACK_KEYCHAIN_SERVICE };
 /** Environment variable that overrides the keychain. */
 export const SLACK_TOKEN_ENV = "HARBORMASTER_SLACK_TOKEN";
 /** `1` turns the Slack bridge off whatever the token (tests, e2e). */
 export const SLACK_DISABLED_ENV = "HARBORMASTER_SLACK_DISABLED";
 
 const API = "https://slack.com/api/";
+const DEFAULT_SLACK_TIMEOUT_MS = 15_000;
+const DEFAULT_SLACK_MAX_RETRY_WAIT_MS = 10_000;
+const DEFAULT_SLACK_RETRY_AFTER_FALLBACK_MS = 30_000;
+const MAX_RATE_LIMIT_RETRIES = 2;
 const TOKEN_TTL_MS = 10 * 60_000;
 const NO_TOKEN_TTL_MS = 60_000;
 const REPLY_PAGES = 5;
+const REPLIES_PAGE_LIMIT = "200";
+const USER_NAME_CACHE_CAPACITY = 2_000;
 const AUTH_ERRORS = new Set([
   "invalid_auth",
   "not_authed",
@@ -40,6 +48,22 @@ const AUTH_ERRORS = new Set([
   "token_expired",
   "account_inactive",
 ]);
+/** `users.info` error codes where caching a blank name avoids pointless retries. */
+const PERMANENT_USER_LOOKUP_ERRORS = new Set([
+  "missing_scope",
+  "user_not_found",
+  "not_allowed_token_type",
+]);
+
+class SlackApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SlackApiError";
+  }
+}
 
 export interface SlackWebAccessOptions {
   /** Environment to read the token / kill switch from (default `process.env`). */
@@ -64,19 +88,22 @@ export class SlackWebAccess implements SlackAccess {
   private readonly maxRetryWaitMs: number;
   private token: { value: string | undefined; until: number } | undefined;
   private identity: { token: string; value: SlackIdentity } | undefined;
-  private readonly userNames = new Map<string, string>();
+  private readonly userNames = new LruMap<string, string>(
+    USER_NAME_CACHE_CAPACITY,
+  );
   private blockedUntil = 0;
 
   constructor(options: SlackWebAccessOptions = {}) {
     this.env = options.env ?? process.env;
-    this.readKeychain = options.readKeychain ?? readKeychainToken;
+    this.readKeychain =
+      options.readKeychain ??
+      (() => readKeychainPassword(SLACK_KEYCHAIN_SERVICE));
     this.get = options.fetch ?? fetch;
     this.now = options.now ?? Date.now;
-    this.sleep =
-      options.sleep ??
-      ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.timeoutMs = options.timeoutMs ?? 15_000;
-    this.maxRetryWaitMs = options.maxRetryWaitMs ?? 10_000;
+    this.sleep = options.sleep ?? delay;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_SLACK_TIMEOUT_MS;
+    this.maxRetryWaitMs =
+      options.maxRetryWaitMs ?? DEFAULT_SLACK_MAX_RETRY_WAIT_MS;
   }
 
   async hasToken(): Promise<boolean> {
@@ -109,7 +136,7 @@ export class SlackWebAccess implements SlackAccess {
       const data = await this.call(token, "conversations.replies", {
         channel: thread.channelId,
         ts: thread.threadTs,
-        limit: "200",
+        limit: REPLIES_PAGE_LIMIT,
         ...(cursor ? { cursor } : {}),
       });
       for (const raw of Array.isArray(data.messages) ? data.messages : []) {
@@ -152,12 +179,10 @@ export class SlackWebAccess implements SlackAccess {
       });
       if (typeof link.permalink === "string") permalink = link.permalink;
     } catch {
-      // The message is posted; a missing permalink only loses a link.
+      // The message is already posted; a missing permalink only loses a link.
     }
     return { channelId, ts, ...(permalink ? { permalink } : {}) };
   }
-
-  // --- internals --------------------------------------------------------
 
   private async resolveToken(): Promise<string | undefined> {
     if (this.env[SLACK_DISABLED_ENV] === "1") return undefined;
@@ -189,21 +214,28 @@ export class SlackWebAccess implements SlackAccess {
   ): Promise<string | undefined> {
     const cached = this.userNames.get(userId);
     if (cached !== undefined) return cached || undefined;
-    let name = "";
     try {
       const data = await this.call(token, "users.info", { user: userId });
       const user = (data.user ?? {}) as Record<string, unknown>;
       const profile = (user.profile ?? {}) as Record<string, unknown>;
-      name =
+      const name =
         [profile.display_name, profile.real_name, user.real_name, user.name]
           .map((value) => (typeof value === "string" ? value.trim() : ""))
           .find((value) => value.length > 0) ?? "";
-    } catch {
-      // Names are decoration (users:read may be missing); the id stays.
+      this.userNames.set(userId, name);
+      return name || undefined;
+    } catch (error) {
+      // Names are decoration (users:read may be missing): cache blank only on
+      // permanent lookup errors so rate limits or transient network blips can
+      // resolve on a future poll.
+      if (
+        error instanceof SlackApiError &&
+        PERMANENT_USER_LOOKUP_ERRORS.has(error.code)
+      ) {
+        this.userNames.set(userId, "");
+      }
+      return undefined;
     }
-    if (this.userNames.size > 2000) this.userNames.clear();
-    this.userNames.set(userId, name);
-    return name || undefined;
   }
 
   /** One Web API call; resolves the response body when `ok`, rejects (token-free) otherwise. */
@@ -245,8 +277,17 @@ export class SlackWebAccess implements SlackAccess {
         );
       }
       if (response.status === 429) {
-        const retryAfterMs = retryAfter(response.headers.get("retry-after"));
-        if (retryAfterMs <= this.maxRetryWaitMs && attempt < 2) {
+        const retryAfterMs = parseRetryAfterMs(
+          response.headers.get("retry-after"),
+          {
+            fallbackMs: DEFAULT_SLACK_RETRY_AFTER_FALLBACK_MS,
+            now: this.now,
+          },
+        );
+        if (
+          retryAfterMs <= this.maxRetryWaitMs &&
+          attempt < MAX_RATE_LIMIT_RETRIES
+        ) {
           await this.sleep(retryAfterMs);
           continue;
         }
@@ -270,17 +311,14 @@ export class SlackWebAccess implements SlackAccess {
           this.token = undefined;
           this.identity = undefined;
         }
-        throw new Error(redact(`Slack ${method} failed: ${code}`));
+        throw new SlackApiError(
+          code,
+          redact(`Slack ${method} failed: ${code}`),
+        );
       }
       return data;
     }
   }
-}
-
-/** `Retry-After` seconds as ms (default 30 s when absent or unreadable). */
-function retryAfter(header: string | null): number {
-  const seconds = Number(header);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 30_000;
 }
 
 function toMessage(raw: unknown): SlackThreadMessage | undefined {
@@ -305,14 +343,4 @@ function toMessage(raw: unknown): SlackThreadMessage | undefined {
 /** Any Slack token shape removed from a message bound for a log or a toast. */
 export function redact(text: string): string {
   return text.replace(/xox[a-z]-[A-Za-z0-9-]+/g, "xox?-…");
-}
-
-async function readKeychainToken(): Promise<string | undefined> {
-  if (process.platform !== "darwin") return undefined;
-  return tryRun(
-    "security",
-    ["find-generic-password", "-s", SLACK_KEYCHAIN_SERVICE, "-w"],
-    undefined,
-    { timeoutMs: 5_000 },
-  );
 }

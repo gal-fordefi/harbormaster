@@ -7,29 +7,28 @@
 // waits out a short `Retry-After` once and otherwise fails with a clear
 // "rate limited" error so the caller retries on its next poll.
 
-import type {
-  JiraAccess,
-  JiraAdfDocument,
-  JiraIssue,
-  JiraSite,
-  JiraStatusCategory,
-  JiraTransition,
+import {
+  JIRA_KEYCHAIN_SERVICE,
+  type JiraAccess,
+  JiraAuthError,
+  type JiraIssue,
+  JiraRateLimitError,
+  type JiraSite,
+  type JiraStatusCategory,
+  type JiraTransition,
 } from "../contracts/jira.js";
+import { delay, parseRetryAfterMs } from "../utilities/http-retry.js";
 import { markdownToAdf } from "../utilities/jira-adf.js";
-import { tryRun } from "../utilities/run.js";
+import { readKeychainPassword } from "../utilities/keychain.js";
+import { errorMessage } from "../utilities/timed.js";
 import { describeFetchError } from "./http-version-access.js";
 
-export const JIRA_KEYCHAIN_SERVICE = "harbormaster-jira";
+export { JIRA_KEYCHAIN_SERVICE, JiraAuthError, JiraRateLimitError };
 
-/** The credentials were missing or rejected (HTTP 401 / 403). */
-export class JiraAuthError extends Error {
-  override readonly name = "JiraAuthError";
-}
-
-/** Jira answered 429 and asked for a longer wait than we hold a refresh for. */
-export class JiraRateLimitError extends Error {
-  override readonly name = "JiraRateLimitError";
-}
+const DEFAULT_JIRA_TIMEOUT_MS = 15_000;
+const DEFAULT_JIRA_MAX_RETRY_AFTER_MS = 5_000;
+const DEFAULT_JIRA_RETRY_AFTER_FALLBACK_MS = 1_000;
+const MAX_ERROR_SUMMARY_CHARS = 200;
 
 export interface JiraRestAccessOptions {
   fetch?: typeof fetch;
@@ -40,6 +39,7 @@ export interface JiraRestAccessOptions {
   timeoutMs?: number;
   /** Longest `Retry-After` waited out in place (default 5 s). */
   maxRetryAfterMs?: number;
+  now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -51,6 +51,7 @@ export class JiraRestAccess implements JiraAccess {
   private readonly keychain: (email: string) => Promise<string | undefined>;
   private readonly timeoutMs: number;
   private readonly maxRetryAfterMs: number;
+  private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   /** Keychain tokens by email, dropped when Jira rejects them. */
   private readonly tokens = new Map<string, string>();
@@ -58,12 +59,14 @@ export class JiraRestAccess implements JiraAccess {
   constructor(options: JiraRestAccessOptions = {}) {
     this.get = options.fetch ?? fetch;
     this.env = options.env ?? process.env;
-    this.keychain = options.keychain ?? keychainToken;
-    this.timeoutMs = options.timeoutMs ?? 15_000;
-    this.maxRetryAfterMs = options.maxRetryAfterMs ?? 5_000;
-    this.sleep =
-      options.sleep ??
-      ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.keychain =
+      options.keychain ??
+      ((email) => readKeychainPassword(JIRA_KEYCHAIN_SERVICE, email));
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_JIRA_TIMEOUT_MS;
+    this.maxRetryAfterMs =
+      options.maxRetryAfterMs ?? DEFAULT_JIRA_MAX_RETRY_AFTER_MS;
+    this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? delay;
   }
 
   async issue(site: JiraSite, key: string): Promise<JiraIssue | undefined> {
@@ -90,29 +93,13 @@ export class JiraRestAccess implements JiraAccess {
   async transition(
     site: JiraSite,
     key: string,
-    transition: { id: string } | { name: string },
+    transitionId: string,
   ): Promise<void> {
-    let id: string;
-    if ("id" in transition) {
-      id = transition.id;
-    } else {
-      const wanted = transition.name.trim().toLowerCase();
-      const available = await this.transitions(site, key);
-      const found =
-        available.find((t) => t.to.name.toLowerCase() === wanted) ??
-        available.find((t) => t.name.toLowerCase() === wanted);
-      if (!found) {
-        throw new Error(
-          `Jira ${key}: no transition to "${transition.name}" (available: ${available.map((t) => t.to.name).join(", ") || "none"})`,
-        );
-      }
-      id = found.id;
-    }
     const response = await this.request(
       site,
       "POST",
       `/issue/${encodeURIComponent(key)}/transitions`,
-      { transition: { id } },
+      { transition: { id: transitionId } },
     );
     if (response.status === 404) throw new Error(`Jira issue ${key} not found`);
   }
@@ -120,13 +107,13 @@ export class JiraRestAccess implements JiraAccess {
   async comment(
     site: JiraSite,
     key: string,
-    body: string | JiraAdfDocument,
+    body: string,
   ): Promise<{ id: string }> {
     const response = await this.request(
       site,
       "POST",
       `/issue/${encodeURIComponent(key)}/comment`,
-      { body: typeof body === "string" ? markdownToAdf(body) : body },
+      { body: markdownToAdf(body) },
     );
     if (response.status === 404) throw new Error(`Jira issue ${key} not found`);
     const id = (response.json as { id?: unknown })?.id;
@@ -187,7 +174,10 @@ export class JiraRestAccess implements JiraAccess {
         );
       }
       if (response.status === 429) {
-        const wait = retryAfterMs(response.headers.get("retry-after"));
+        const wait = parseRetryAfterMs(response.headers.get("retry-after"), {
+          fallbackMs: DEFAULT_JIRA_RETRY_AFTER_FALLBACK_MS,
+          now: this.now,
+        });
         if (attempt === 0 && wait <= this.maxRetryAfterMs) {
           await this.sleep(wait);
           continue;
@@ -203,10 +193,21 @@ export class JiraRestAccess implements JiraAccess {
         );
       }
       if (response.status === 404) return { status: 404, json: undefined };
-      const text = await response.text().catch(() => "");
       if (!response.ok) {
+        let detail: string;
+        try {
+          detail = errorSummary(await response.text());
+        } catch (readError) {
+          detail = ` (could not read response body: ${errorMessage(readError)})`;
+        }
+        throw new Error(`${label} failed: HTTP ${response.status}${detail}`);
+      }
+      let text: string;
+      try {
+        text = await response.text();
+      } catch (readError) {
         throw new Error(
-          `${label} failed: HTTP ${response.status}${errorSummary(text)}`,
+          `${label}: failed reading response body: ${errorMessage(readError)}`,
         );
       }
       let json: unknown;
@@ -222,26 +223,6 @@ export class JiraRestAccess implements JiraAccess {
   }
 }
 
-/** The token from the macOS keychain; `undefined` when there is none (or no `security`). */
-async function keychainToken(email: string): Promise<string | undefined> {
-  if (process.platform !== "darwin") return undefined;
-  return tryRun(
-    "security",
-    ["find-generic-password", "-s", JIRA_KEYCHAIN_SERVICE, "-a", email, "-w"],
-    undefined,
-    { timeoutMs: 10_000 },
-  );
-}
-
-/** `Retry-After` (seconds or an HTTP date) in ms; 1 s when absent or unreadable. */
-function retryAfterMs(header: string | null): number {
-  if (!header) return 1_000;
-  const seconds = Number(header);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const at = Date.parse(header);
-  return Number.isNaN(at) ? 1_000 : Math.max(0, at - Date.now());
-}
-
 /** `: <errorMessages>` from a Jira error body (≤ 200 chars), or nothing. */
 function errorSummary(text: string): string {
   try {
@@ -255,7 +236,9 @@ function errorSummary(text: string): string {
         ([field, message]) => `${field}: ${String(message)}`,
       ),
     ];
-    return parts.length > 0 ? `: ${parts.join("; ").slice(0, 200)}` : "";
+    return parts.length > 0
+      ? `: ${parts.join("; ").slice(0, MAX_ERROR_SUMMARY_CHARS)}`
+      : "";
   } catch {
     return "";
   }

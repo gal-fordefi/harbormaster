@@ -26,6 +26,10 @@ import type {
   ErrorSignalCursor,
   ErrorSignalRead,
 } from "../contracts/errors.js";
+import {
+  DEFAULT_MAX_LOG_BACKUPS,
+  rotatedLogPath,
+} from "../utilities/log-rotation.js";
 
 /** Bytes of each log one read returns at most. */
 export const DEFAULT_ERROR_SIGNAL_MAX_BYTES = 256 * 1024;
@@ -37,8 +41,6 @@ export interface LocalErrorSignalAccessOptions {
   appLogFile?: string;
   /** `<stateDir>/events`. */
   auditDir: string;
-  /** Rotated siblings the app keeps (`main.1.log` … `main.<n>.log`). */
-  maxBackups?: number;
 }
 
 interface Segment {
@@ -51,6 +53,7 @@ interface Segment {
 }
 
 interface SegmentText {
+  file: string;
   text: string;
   /** Offset consumed (a line boundary unless the segment is final). */
   end: number;
@@ -100,7 +103,7 @@ export class LocalErrorSignalAccess implements ErrorSignalAccess {
     previous: AppendedFileCursor | undefined,
     maxBytes: number,
   ): Promise<{ text: string; cursor?: AppendedFileCursor }> {
-    const liveStat = await statOrUndefined(live);
+    const liveStat = await statOrMissing(live);
     const segments: Segment[] = [];
     if (previous && liveStat?.ino !== previous.ino) {
       // Rotated (or the live file is briefly missing mid-rotation): finish
@@ -156,15 +159,18 @@ export class LocalErrorSignalAccess implements ErrorSignalAccess {
       names = (await readdir(this.options.auditDir))
         .filter((name) => AUDIT_FILE.test(name))
         .sort();
-    } catch {
-      return { text: "", ...(previous ? { cursor: previous } : {}) };
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return { text: "", ...(previous ? { cursor: previous } : {}) };
+      }
+      throw error;
     }
     const newest = names.at(-1);
     if (!newest) return { text: "", ...(previous ? { cursor: previous } : {}) };
     const segments: Segment[] = [];
     if (!previous) {
       const path = join(this.options.auditDir, newest);
-      const size = (await statOrUndefined(path))?.size ?? 0;
+      const size = (await statOrMissing(path))?.size ?? 0;
       segments.push({
         path,
         from: Math.max(0, size - maxBytes),
@@ -177,7 +183,7 @@ export class LocalErrorSignalAccess implements ErrorSignalAccess {
         const path = join(this.options.auditDir, name);
         let from = 0;
         if (name === previous.file) {
-          const current = await statOrUndefined(path);
+          const current = await statOrMissing(path);
           if (
             current &&
             current.ino === previous.ino &&
@@ -190,11 +196,16 @@ export class LocalErrorSignalAccess implements ErrorSignalAccess {
       }
     }
     const read = await readSegments(segments, maxBytes);
-    if (!read.last)
+    if (!read.last) {
       return { text: "", ...(previous ? { cursor: previous } : {}) };
+    }
     return {
       text: read.text,
-      cursor: { file: newest, ino: read.last.ino, offset: read.last.end },
+      cursor: {
+        file: read.last.file,
+        ino: read.last.ino,
+        offset: read.last.end,
+      },
     };
   }
 
@@ -203,21 +214,13 @@ export class LocalErrorSignalAccess implements ErrorSignalAccess {
     live: string,
   ): Promise<Array<{ path: string; ino: number }>> {
     const found: Array<{ path: string; ino: number }> = [];
-    for (let n = 1; n <= (this.options.maxBackups ?? 3); n += 1) {
-      const path = join(dirname(live), rotatedName(basename(live), n));
-      const info = await statOrUndefined(path);
+    for (let n = 1; n <= DEFAULT_MAX_LOG_BACKUPS; n += 1) {
+      const path = join(dirname(live), rotatedLogPath(basename(live), n));
+      const info = await statOrMissing(path);
       if (info) found.push({ path, ino: info.ino });
     }
     return found;
   }
-}
-
-/** `main.log` → `main.<n>.log` (the app's rotation naming, app-log.ts `rotatedPath`). */
-export function rotatedName(name: string, n: number): string {
-  const dot = name.lastIndexOf(".");
-  return dot === -1
-    ? `${name}.${n}`
-    : `${name.slice(0, dot)}.${n}${name.slice(dot)}`;
 }
 
 /**
@@ -256,8 +259,14 @@ async function readSegment(
     const info = await handle.stat();
     const end = info.size;
     const start = Math.max(segment.from, end - maxBytes, 0);
+    const file = basename(segment.path);
     if (start >= end) {
-      return { text: "", end: Math.min(segment.from, end), ino: info.ino };
+      return {
+        file,
+        text: "",
+        end: Math.min(segment.from, end),
+        ino: info.ino,
+      };
     }
     // Starting anywhere but a known line start (skipped ahead, or a first
     // read's tail): read one byte earlier and drop through the first newline,
@@ -282,21 +291,33 @@ async function readSegment(
     }
     let text = bytes.toString("utf8");
     if (segment.final && text && !text.endsWith("\n")) text += "\n";
-    return { text, end: consumed, ino: info.ino };
-  } catch {
-    return undefined;
+    return { file, text, end: consumed, ino: info.ino };
+  } catch (error) {
+    if (isMissingFileError(error)) return undefined;
+    throw error;
   } finally {
-    await handle?.close().catch(() => {});
+    if (handle) {
+      await handle.close().catch((closeError: unknown) => {
+        if ((closeError as NodeJS.ErrnoException).code !== "EBADF") {
+          throw closeError;
+        }
+      });
+    }
   }
 }
 
-async function statOrUndefined(
+async function statOrMissing(
   path: string,
 ): Promise<{ ino: number; size: number } | undefined> {
   try {
     const info = await stat(path);
     return { ino: info.ino, size: info.size };
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (isMissingFileError(error)) return undefined;
+    throw error;
   }
+}
+
+function isMissingFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }

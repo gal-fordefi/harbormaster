@@ -1,11 +1,15 @@
 // Engine: PR care (ported from PR Ops' `run_tick`, docs/pr-ops-port/pr-care.md).
 // Pure: decides, per task and tick, whether an open author PR needs its
 // agent nudged about failing CI, a merge conflict or unanswered review
-// threads, and keeps PR Ops' guardrails: a held or blocked PR is never
-// touched, at most `maxAttemptsPerHead` nudges per (task, head commit,
-// kind), then one "gave up" signal for the inbox. The `prcare` source
+// threads, summarizes failing checks from raw check contexts, and keeps PR
+// Ops' guardrails: a held or blocked PR is never touched, at most
+// `maxAttemptsPerHead` nudges per (task, head commit, kind), then one
+// "gave up" signal for the inbox. The `prcare` source
 // (engines/sources/pr-care-source.ts) persists the state in its cursor and
 // publishes the facts; the shipped automations turn them into actions.
+
+import type { PullRequestCheckContext } from "../contracts/github.js";
+import { compileLoosePattern } from "../utilities/patterns.js";
 
 /** What PR care nudges an agent about. */
 export type PrCareKind = "ci" | "conflict" | "threads";
@@ -20,6 +24,9 @@ export const PR_CARE_KINDS: readonly PrCareKind[] = [
 export const DEFAULT_PR_CARE_MAX_ATTEMPTS = 2;
 export const DEFAULT_PR_CARE_RETRY_AFTER_MINUTES = 10;
 
+/** Maximum blocker lines returned per PR. */
+const MAX_BLOCKER_LINES = 4;
+
 /**
  * PR Ops' draft-blocker lines ("Blocked on …", "Do not merge", "Draft
  * until …"), as case-insensitive regular expressions matched against the
@@ -30,6 +37,70 @@ export const DEFAULT_BLOCKER_PATTERNS: readonly string[] = [
   "\\bdo\\s+\\*{0,2}not\\*{0,2}\\s+merge\\b",
   "\\bdraft\\s+until\\b",
 ];
+
+const DEFAULT_BLOCKER_MATCHERS: readonly RegExp[] =
+  DEFAULT_BLOCKER_PATTERNS.map((pattern) => compileLoosePattern(pattern));
+
+/** Check-run conclusions and status states PR Ops counts as failing. */
+const FAILING_CHECK_STATES = new Set([
+  "FAILURE",
+  "ERROR",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+  "CANCELLED",
+]);
+
+/**
+ * The failing checks of a head commit's rollup (PR Ops'
+ * `dedupe_status_checks` + `ci_failed`): one entry per check name, the
+ * newest run winning (a re-run that passed clears an earlier failure), and
+ * unexpanded matrix placeholders (`${{ matrix.x }}`) that were cancelled
+ * dropped. Names sorted; the GitHub Actions run ids parsed from the
+ * failing checks' URLs, deduplicated and sorted.
+ */
+export function summarizeFailingChecks(
+  contexts: readonly PullRequestCheckContext[],
+): { names: string[]; runIds: string[] } {
+  const newest = new Map<
+    string,
+    { failing: boolean; runId?: string; at: string }
+  >();
+  for (const context of contexts) {
+    if (!context.name) continue;
+    const verdict = context.verdict.toUpperCase();
+    if (verdict === "CANCELLED" && context.name.includes("${{")) continue;
+    const runId = context.url
+      ? /\/actions\/runs\/(\d+)/.exec(context.url)?.[1]
+      : undefined;
+    const entry = {
+      failing: FAILING_CHECK_STATES.has(verdict),
+      ...(runId ? { runId } : {}),
+      at: context.at ?? "",
+    };
+    const previous = newest.get(context.name);
+    if (!previous || isNewerCheck(entry, previous)) {
+      newest.set(context.name, entry);
+    }
+  }
+  const failing = [...newest].filter(([, entry]) => entry.failing);
+  return {
+    names: failing.map(([name]) => name).sort(),
+    runIds: [
+      ...new Set(failing.flatMap(([, entry]) => entry.runId ?? [])),
+    ].sort((a, b) => Number(a) - Number(b)),
+  };
+}
+
+function isNewerCheck(
+  candidate: { runId?: string; at: string },
+  current: { runId?: string; at: string },
+): boolean {
+  if (candidate.runId && current.runId && candidate.runId !== current.runId) {
+    return Number(candidate.runId) > Number(current.runId);
+  }
+  return candidate.at >= current.at;
+}
 
 export interface PrCareSettings {
   maxAttemptsPerHead: number;
@@ -58,27 +129,25 @@ export function prCareSettings(
 }
 
 /**
- * The PR title / body lines that match a blocker pattern (at most four,
- * trimmed). An invalid regular expression matches as plain text.
+ * The PR title / body lines that match a blocker pattern (at most
+ * `MAX_BLOCKER_LINES`, trimmed). An invalid or over-long regular expression
+ * matches as plain text.
  */
 export function blockerLines(
   title: string | undefined,
   body: string | undefined,
   patterns: readonly string[] = DEFAULT_BLOCKER_PATTERNS,
 ): string[] {
-  const matchers = patterns.map((pattern) => {
-    try {
-      return new RegExp(pattern, "i");
-    } catch {
-      return new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    }
-  });
+  const matchers =
+    patterns === DEFAULT_BLOCKER_PATTERNS
+      ? DEFAULT_BLOCKER_MATCHERS
+      : patterns.map((pattern) => compileLoosePattern(pattern));
   const lines = [title ?? "", ...(body ?? "").split(/\r?\n/)]
     .map((line) => line.trim())
     .filter(Boolean);
   return lines
     .filter((line) => matchers.some((matcher) => matcher.test(line)))
-    .slice(0, 4);
+    .slice(0, MAX_BLOCKER_LINES);
 }
 
 /** Per kind: what happened on the current head. */

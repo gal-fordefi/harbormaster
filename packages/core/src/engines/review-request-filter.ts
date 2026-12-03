@@ -13,6 +13,7 @@ import {
   DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_ONLY,
   DEFAULT_GITHUB_REVIEW_REQUESTS_SKIP_TEAM_WHEN_REVIEWED,
 } from "../contracts/settings.js";
+import { MS_PER_DAY } from "../utilities/poll.js";
 
 /** The filters, as the github source reads them from its settings. */
 export interface ReviewRequestFilterSettings {
@@ -55,7 +56,7 @@ export function reviewRequestSkipReason(
   const activity = hit.updatedAt ?? hit.createdAt;
   if (settings.maxAgeDays > 0 && activity) {
     const idleMs = now.getTime() - Date.parse(activity);
-    if (idleMs > settings.maxAgeDays * 24 * 60 * 60_000) return "stale";
+    if (idleMs > settings.maxAgeDays * MS_PER_DAY) return "stale";
   }
   if (!hit.requestedDirectly) {
     if (settings.skipTeamOnly) return "team-only";

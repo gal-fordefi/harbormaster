@@ -12,6 +12,7 @@
 
 import type { CoreCommands, LaunchTaskInput } from "../contracts/commands.js";
 import type { ImportItemSelection } from "../contracts/import.js";
+import { stagedSummaryLine } from "../engines/sign-gate.js";
 import {
   buildChildStatusEntry,
   countActiveTasks,
@@ -245,9 +246,8 @@ const proposeCommit: ToolDefinition = {
     const taskId = requireTaskCaller(caller, "propose_commit");
     const message = readString(args, "message", true);
     const result = await commands.proposeCommit(taskId, { message });
-    const { files, insertions, deletions } = result.staged;
     return {
-      text: `Proposed a commit of ${files} staged file${files === 1 ? "" : "s"} (+${insertions} -${deletions}) on ${result.branch}. The user signs and pushes it from the inbox; do not commit or push yourself.`,
+      text: `Proposed a commit (${stagedSummaryLine(result.staged)}) on ${result.branch}. The user signs and pushes it from the inbox; do not commit or push yourself.`,
       details: result,
     };
   },

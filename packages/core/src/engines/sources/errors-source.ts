@@ -19,6 +19,7 @@ import {
   DEFAULT_ERRORS_MIN_OCCURRENCES,
   DEFAULT_ERRORS_WINDOW_MINUTES,
 } from "../../contracts/settings.js";
+import { errorMessage } from "../../utilities/timed.js";
 import {
   auditErrorRecords,
   compileIgnorePatterns,
@@ -90,9 +91,7 @@ export const errorsSource: Source = {
     try {
       read = await access.read(cursor.read);
     } catch (error) {
-      ctx.warn(
-        `Could not read Harbormaster's logs: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      ctx.warn(`Could not read Harbormaster's logs: ${errorMessage(error)}`);
       return ctx.previous.map((entry) => ({ ...entry, stale: true }));
     }
     const groups = foldErrorRecords(

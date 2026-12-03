@@ -11,6 +11,8 @@ import { run, tryRun } from "../utilities/run.js";
 
 /** Files listed in the diffstat text before git summarizes the rest. */
 const STAT_FILE_LIMIT = 40;
+/** Column width of `git diff --cached --stat`. */
+const STAT_WIDTH = 100;
 
 /** `git diff --cached --numstat` → files / insertions / deletions (binary files count as files only). */
 export function parseNumstat(
@@ -37,7 +39,12 @@ export class LocalGitStagingAccess implements GitStagingAccess {
       run("git", ["diff", "--cached", "--numstat"], worktreePath),
       run(
         "git",
-        ["diff", "--cached", `--stat=100`, `--stat-count=${STAT_FILE_LIMIT}`],
+        [
+          "diff",
+          "--cached",
+          `--stat=${STAT_WIDTH}`,
+          `--stat-count=${STAT_FILE_LIMIT}`,
+        ],
         worktreePath,
       ),
     ]);

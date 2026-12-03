@@ -14,11 +14,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  LocalErrorSignalAccess,
-  rotatedName,
-} from "../src/access/local-error-signal-access.js";
+import { LocalErrorSignalAccess } from "../src/access/local-error-signal-access.js";
 import type { ErrorSignalCursor } from "../src/contracts/errors.js";
+import { rotatedLogPath } from "../src/utilities/log-rotation.js";
 
 let root: string;
 let logs: string;
@@ -42,8 +40,10 @@ const line = (n: number) =>
 /** One rotation exactly as app-log.ts does it: rename main.N-1 → main.N, …, main.log → main.1.log. */
 async function rotate(backups = 3): Promise<void> {
   for (let n = backups; n >= 1; n -= 1) {
-    const from = n === 1 ? live : join(logs, rotatedName("main.log", n - 1));
-    await rename(from, join(logs, rotatedName("main.log", n))).catch(() => {});
+    const from = n === 1 ? live : join(logs, rotatedLogPath("main.log", n - 1));
+    await rename(from, join(logs, rotatedLogPath("main.log", n))).catch(
+      () => {},
+    );
   }
 }
 
@@ -222,5 +222,14 @@ describe("reading the audit log", () => {
         (e) => (e as { message: string }).message,
       ),
     ).toEqual(["w4"]);
+  });
+
+  it("propagates non-ENOENT filesystem errors instead of silently swallowing them", async () => {
+    await mkdir(events, { recursive: true });
+    // Put a directory where a file is expected (`EISDIR` when read).
+    const broken = join(events, "2026-12-05.jsonl");
+    await mkdir(broken);
+    const access = new LocalErrorSignalAccess({ auditDir: events });
+    await expect(access.read(undefined)).rejects.toThrow();
   });
 });

@@ -77,6 +77,8 @@ import type {
 } from "../contracts/import.js";
 import type {
   InboxAccess,
+  InboxButton,
+  InboxButtonAction,
   InboxItem,
   InboxPriorityInput,
   ListInboxOptions,
@@ -84,7 +86,7 @@ import type {
   ResolveInboxItemOptions,
   ResolveInboxItemResult,
 } from "../contracts/inbox.js";
-import type { JiraAccess, JiraApplyResult } from "../contracts/jira.js";
+import type { JiraAccess } from "../contracts/jira.js";
 import type { CoreLogger, CoreOperation } from "../contracts/logger.js";
 import { noopCoreLogger } from "../contracts/logger.js";
 import type {
@@ -168,7 +170,6 @@ import type {
   SlackAccess,
   SlackDraftInput,
   SlackDraftResult,
-  SlackPostResult,
 } from "../contracts/slack.js";
 import type {
   BoardView,
@@ -715,7 +716,11 @@ export class CoreManager implements CoreCommands {
       ...(deps.slack ? { slack: deps.slack } : {}),
       getTask: (taskId) => deps.tasks.getTask(taskId),
       addInboxItem: (fields) => this.addInboxItem(fields),
-      updateInboxItem: (id, patch) => this.requireInbox().update(id, patch),
+      updateInboxItem: async (id, patch) => {
+        const updated = await this.requireInbox().update(id, patch);
+        this.deps.events.emit("inbox-changed", {});
+        return updated;
+      },
       ...(deps.rules ? { audit: deps.rules.audit } : {}),
       ids: deps.ids,
       now: () => deps.clock.now(),
@@ -737,6 +742,7 @@ export class CoreManager implements CoreCommands {
       config: () => deps.config.load(),
       listInbox: () => this.requireInbox().list(),
       addInboxItem: (fields) => this.addInboxItem(fields),
+      logger: this.log,
     });
     this.rules = deps.rules
       ? new AutomationsRuntime({
@@ -5646,12 +5652,6 @@ export class CoreManager implements CoreCommands {
       throw new Error(`Inbox item ${itemId} has no button ${options.buttonId}`);
     }
     const now = this.deps.clock.now();
-    let taskId: string | undefined;
-    let taskIds: string[] | undefined;
-    let undo: UndoImportResult | undefined;
-    let slackPost: SlackPostResult | undefined;
-    let jira: JiraApplyResult | undefined;
-    let requestedReviewers: string[] | undefined;
     if (!button && options?.snoozeUntil) {
       if (Number.isNaN(Date.parse(options.snoozeUntil))) {
         throw new Error(`Not a time: ${options.snoozeUntil}`);
@@ -5664,70 +5664,11 @@ export class CoreManager implements CoreCommands {
       this.deps.events.emit("inbox-changed", {});
       return { item: item ?? existing };
     }
-    if (button?.action === "snooze") {
-      const until =
-        typeof button.with?.until === "string"
-          ? button.with.until
-          : new Date(now.getTime() + 60 * 60_000).toISOString();
-      const item = await inbox.update(itemId, (current) => ({
-        ...current,
-        snoozedUntil: until,
-      }));
-      this.deps.events.emit("inbox-changed", {});
-      return { item: item ?? existing };
-    }
-    if (button?.action === "createTask") {
-      const task = await this.createTaskFromAction(
-        (button.with ?? {}) as unknown as CreateTaskActionInput,
-      );
-      taskId = task.id;
-    } else if (button?.action === "openTask") {
-      taskId =
-        typeof button.with?.taskId === "string"
-          ? button.with.taskId
-          : existing.taskId;
-    } else if (button?.action === "showBoard") {
-      const wanted = Array.isArray(button.with?.taskIds)
-        ? (button.with.taskIds as unknown[]).filter(
-            (value): value is string => typeof value === "string",
-          )
-        : [];
-      const present = new Set(
-        (await this.deps.tasks.listTasks()).map((task) => task.id),
-      );
-      taskIds = wanted.filter((id) => present.has(id));
-      // Looking at the imported tasks must not take Undo away (docs/import.md
-      // I10): the summary item stays open until Undo, Dismiss, or an undo
-      // from elsewhere resolves it.
-      return { item: existing, taskIds };
-    } else if (button?.action === "openAutomations") {
-      // Only navigation: the item stays until the user dismisses it.
-      return { item: existing };
-    } else if (button?.action === "signAndPush") {
-      // Never commits: the frontend runs the plan in the user's pane, and
-      // the refresh sweep resolves the item once the push shows up.
-      if (!this.signGate) throw new Error("sign & push is not configured");
-      return {
-        item: existing,
-        signAndPush: await this.signGate.plan(existing, button),
-      };
-    } else if (button?.action === "undoImport") {
-      if (typeof button.with?.batchId !== "string") {
-        throw new Error(`Inbox item ${itemId}: undoImport needs a batchId`);
-      }
-      undo = await this.undoImport(button.with.batchId);
-    } else if (button?.action === "slackSend") {
-      try {
-        slackPost = await this.slackOutbox.send(existing, button);
-      } catch (error) {
-        // The item stays open with the error on it.
-        this.deps.events.emit("inbox-changed", {});
-        throw error;
-      }
-    } else if (button?.action === "jiraApply") {
-      jira = await this.jira.apply(existing, button);
-    } else if (button?.action === "requestReviewers") {
-      requestedReviewers = await this.reviewerSuggestions.request(button.with);
+    const outcome = button
+      ? await this.inboxButtonHandlers()[button.action](existing, button, now)
+      : {};
+    if (outcome.keepOpen) {
+      return { item: outcome.item ?? existing, ...outcome.extra };
     }
     const item = await inbox.update(itemId, (current) => ({
       ...current,
@@ -5735,14 +5676,103 @@ export class CoreManager implements CoreCommands {
       ...(button ? { resolvedBy: button.id } : {}),
     }));
     this.deps.events.emit("inbox-changed", {});
+    return { item: item ?? existing, ...outcome.extra };
+  }
+
+  /** Exhaustive per-action handler table for `resolveInboxItem`. */
+  private inboxButtonHandlers(): Record<
+    InboxButtonAction,
+    (
+      existing: InboxItem,
+      button: InboxButton,
+      now: Date,
+    ) => Promise<{
+      keepOpen?: boolean;
+      item?: InboxItem;
+      extra?: Partial<Omit<ResolveInboxItemResult, "item">>;
+    }>
+  > {
     return {
-      item: item ?? existing,
-      ...(taskId ? { taskId } : {}),
-      ...(taskIds ? { taskIds } : {}),
-      ...(undo ? { undo } : {}),
-      ...(slackPost ? { slackPost } : {}),
-      ...(jira ? { jira } : {}),
-      ...(requestedReviewers ? { requestedReviewers } : {}),
+      dismiss: async () => ({}),
+      snooze: async (existing, button, now) => {
+        const until =
+          typeof button.with?.until === "string"
+            ? button.with.until
+            : new Date(now.getTime() + 60 * 60_000).toISOString();
+        const item = await this.requireInbox().update(
+          existing.id,
+          (current) => ({
+            ...current,
+            snoozedUntil: until,
+          }),
+        );
+        this.deps.events.emit("inbox-changed", {});
+        return { keepOpen: true, item: item ?? existing };
+      },
+      createTask: async (_existing, button) => {
+        const task = await this.createTaskFromAction(
+          (button.with ?? {}) as unknown as CreateTaskActionInput,
+        );
+        return { extra: { taskId: task.id } };
+      },
+      openTask: async (existing, button) => {
+        const taskId =
+          typeof button.with?.taskId === "string"
+            ? button.with.taskId
+            : existing.taskId;
+        return { extra: taskId ? { taskId } : {} };
+      },
+      showBoard: async (_existing, button) => {
+        const wanted = Array.isArray(button.with?.taskIds)
+          ? (button.with.taskIds as unknown[]).filter(
+              (value): value is string => typeof value === "string",
+            )
+          : [];
+        const present = new Set(
+          (await this.deps.tasks.listTasks()).map((task) => task.id),
+        );
+        // Looking at the imported tasks must not take Undo away (docs/import.md
+        // I10): the summary item stays open until Undo, Dismiss, or an undo
+        // from elsewhere resolves it.
+        return {
+          keepOpen: true,
+          extra: { taskIds: wanted.filter((id) => present.has(id)) },
+        };
+      },
+      openAutomations: async () => ({
+        // Only navigation: the item stays until the user dismisses it.
+        keepOpen: true,
+      }),
+      signAndPush: async (existing, button) => {
+        // Never commits: the frontend runs the plan in the user's pane, and
+        // the refresh sweep resolves the item once the push shows up.
+        if (!this.signGate) throw new Error("sign & push is not configured");
+        return {
+          keepOpen: true,
+          extra: { signAndPush: await this.signGate.plan(existing, button) },
+        };
+      },
+      undoImport: async (existing, button) => {
+        if (typeof button.with?.batchId !== "string") {
+          throw new Error(
+            `Inbox item ${existing.id}: undoImport needs a batchId`,
+          );
+        }
+        return { extra: { undo: await this.undoImport(button.with.batchId) } };
+      },
+      slackSend: async (existing, button) => ({
+        extra: { slackPost: await this.slackOutbox.send(existing, button) },
+      }),
+      jiraApply: async (existing, button) => ({
+        extra: { jira: await this.jira.apply(existing, button) },
+      }),
+      requestReviewers: async (_existing, button) => ({
+        extra: {
+          requestedReviewers: await this.reviewerSuggestions.request(
+            button.with,
+          ),
+        },
+      }),
     };
   }
 

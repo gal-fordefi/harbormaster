@@ -4,10 +4,12 @@
 // (never through persisted dockview params).
 import { describe, expect, it } from "vitest";
 import {
-  EMPTY_TASK_SHELL_STATE,
-  enqueueShell,
   registerPaneWriter,
   sendPaneLine,
+} from "../src/renderer/src/lib/pane-input-mailbox";
+import {
+  EMPTY_TASK_SHELL_STATE,
+  enqueueShell,
   signPanelId,
   takeShells,
 } from "../src/renderer/src/lib/task-shells";

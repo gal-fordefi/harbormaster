@@ -6,8 +6,8 @@ import type { IDockviewPanelProps } from "dockview-react";
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
+import { registerPaneWriter } from "../lib/pane-input-mailbox";
 import { registerTerminalSize } from "../lib/renderer-diagnostics";
-import { registerPaneWriter } from "../lib/task-shells";
 import {
   onTerminalFontSizeChange,
   terminalFontSize,

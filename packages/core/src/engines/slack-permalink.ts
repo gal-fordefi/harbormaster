@@ -1,15 +1,22 @@
 // Engine: Slack permalinks and message text, pure. Ported from PR Ops'
 // slack_bridge.py (`parse_slack_message_url`, `_normalize_slack_ts`,
-// `build_slack_permalink`, `clean_slack_mrkdwn`): workspace archive links
+// `clean_slack_mrkdwn`): workspace archive links
 // (`https://acme.slack.com/archives/C123/p1712345678123456`, optionally
 // `?thread_ts=1712345600.000100&cid=C123` when the link is a reply) and
 // app.slack.com client links (`/client/T…/C…/p…`).
 
 import type { SlackPermalink } from "../contracts/slack.js";
+import { truncateText } from "../utilities/timed.js";
+
+export { truncateText };
 
 const TAIL = String.raw`([^\s<>"')\]]*)`;
 const ARCHIVES = String.raw`https?://([A-Za-z0-9_.-]+)\.slack\.com/archives/([CGD][A-Z0-9]+)/p(\d{10,20})${TAIL}`;
 const CLIENT = String.raw`https?://app\.slack\.com/client/[A-Z0-9]+/([CGD][A-Z0-9]+)/p(\d{10,20})${TAIL}`;
+
+const DEFAULT_CLEAN_TEXT_MAX = 1_200;
+/** Minimum Unix epoch seconds accepted for a Slack message timestamp (~1973). */
+const MIN_SLACK_EPOCH_SECONDS = 1e8;
 
 /** A Slack channel id as the API takes it. */
 export const SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{2,}$/;
@@ -27,17 +34,6 @@ export function normalizeSlackTs(raw: string): string {
 /** The first Slack message permalink in `text`, parsed; `undefined` when there is none. */
 export function parseSlackPermalink(text: string): SlackPermalink | undefined {
   return matchAll(text)[0];
-}
-
-/** Every distinct Slack message permalink in `text`, in order of appearance. */
-export function findSlackPermalinks(text: string): SlackPermalink[] {
-  const seen = new Set<string>();
-  return matchAll(text).filter((link) => {
-    const key = `${link.channelId}/${link.threadTs}/${link.messageTs}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 function matchAll(text: string): SlackPermalink[] {
@@ -93,26 +89,11 @@ function toPermalink(
   };
 }
 
-/** An archive permalink for a message (with `thread_ts` for a reply); `""` without a workspace. */
-export function buildSlackPermalink(input: {
-  workspace: string;
-  channelId: string;
-  messageTs: string;
-  threadTs?: string;
-}): string {
-  const workspace = input.workspace.trim().toLowerCase();
-  const channel = input.channelId.trim().toUpperCase();
-  const ts = normalizeSlackTs(input.messageTs);
-  if (!workspace || !channel || !ts.includes(".")) return "";
-  const url = `https://${workspace}.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
-  const thread = input.threadTs ? normalizeSlackTs(input.threadTs) : "";
-  return thread && thread !== ts
-    ? `${url}?thread_ts=${encodeURIComponent(thread)}&cid=${encodeURIComponent(channel)}`
-    : url;
-}
-
 /** Slack mrkdwn links and mentions as readable text, at most `maxLength` characters (an ellipsis marks a cut). */
-export function cleanSlackText(text: string, maxLength = 1200): string {
+export function cleanSlackText(
+  text: string,
+  maxLength = DEFAULT_CLEAN_TEXT_MAX,
+): string {
   const cleaned = text
     .trim()
     .replace(/<(https?:\/\/[^|>]+)\|([^>]+)>/g, "$2 ($1)")
@@ -126,15 +107,11 @@ export function cleanSlackText(text: string, maxLength = 1200): string {
   return truncateText(cleaned, maxLength);
 }
 
-/** `text` cut to `maxLength` characters, the last one an ellipsis when cut. */
-export function truncateText(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
-}
-
 /** A Slack ts (`1712345678.123456`) as an ISO time; `undefined` when it is not one. */
 export function slackTsToIso(ts: string): string | undefined {
   const seconds = Number(normalizeSlackTs(ts));
-  if (!Number.isFinite(seconds) || seconds < 1e8) return undefined;
+  if (!Number.isFinite(seconds) || seconds < MIN_SLACK_EPOCH_SECONDS) {
+    return undefined;
+  }
   return new Date(Math.round(seconds * 1000)).toISOString();
 }

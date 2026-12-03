@@ -91,6 +91,8 @@ export interface GitStagingAccess {
 
 /** Resource Access: one proposed commit message file per task, outside the worktree. */
 export interface CommitMessageFileAccess {
+  /** Absolute path of the task's message file (deterministic per task id). */
+  path(taskId: string): string;
   /** Write (replace) the task's message file; returns its absolute path. */
   write(taskId: string, message: string): Promise<string>;
   remove(taskId: string): Promise<void>;

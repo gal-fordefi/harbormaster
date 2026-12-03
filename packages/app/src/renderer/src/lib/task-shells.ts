@@ -2,12 +2,16 @@
 // sign-gate.md): the inbox's Sign & push queues the commit + push line for a
 // task here; the task's `TaskWorkspace` applies its queue once mounted,
 // opening (or reusing) the task's one "Sign & push" shell pane. The line
-// itself never goes through dockview params, which the workspace layout
-// persists: it waits in a per-pane mailbox the pane's TerminalPane takes
-// once its shell has printed something, so a restored layout never re-runs
-// it. Pure transitions + tiny module stores (tests/task-shells.test.ts).
+// itself travels through the in-memory `pane-input-mailbox.ts` rather than
+// persisted dockview params.
 
-import { useSyncExternalStore } from "react";
+import {
+  createTaskQueueStore,
+  emptyTaskQueueState,
+  enqueueTaskItem,
+  type TaskQueueState,
+  takeTaskItems,
+} from "./task-queue-store";
 
 /** One queued shell open: run `command` in a shell in `cwd`. */
 export interface TaskShellOpen {
@@ -15,96 +19,23 @@ export interface TaskShellOpen {
   command: string;
 }
 
-export interface TaskShellState {
-  /** Opens not yet applied by the task's workspace, oldest first. */
-  pending: Readonly<Record<string, readonly TaskShellOpen[]>>;
-}
+export type TaskShellState = TaskQueueState<TaskShellOpen>;
 
-export const EMPTY_TASK_SHELL_STATE: TaskShellState = { pending: {} };
+export const EMPTY_TASK_SHELL_STATE: TaskShellState = emptyTaskQueueState();
 
 /** The dockview panel id of a task's one Sign & push shell. */
 export function signPanelId(taskId: string): string {
   return `sign:${taskId}`;
 }
 
-export function enqueueShell(
-  state: TaskShellState,
-  taskId: string,
-  open: TaskShellOpen,
-): TaskShellState {
-  return {
-    pending: {
-      ...state.pending,
-      [taskId]: [...(state.pending[taskId] ?? []), open],
-    },
-  };
-}
+export const enqueueShell = enqueueTaskItem<TaskShellOpen>;
+export const takeShells = takeTaskItems<TaskShellOpen>;
 
-export function takeShells(
-  state: TaskShellState,
-  taskId: string,
-): TaskShellState {
-  if (!state.pending[taskId]) return state;
-  const { [taskId]: _taken, ...rest } = state.pending;
-  return { pending: rest };
-}
+const store = createTaskQueueStore<TaskShellOpen>();
 
-// --- queue store --------------------------------------------------------------
-
-let current: TaskShellState = EMPTY_TASK_SHELL_STATE;
-const listeners = new Set<() => void>();
-
-function set(next: TaskShellState): void {
-  if (next === current) return;
-  current = next;
-  for (const listener of Array.from(listeners)) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-const getSnapshot = (): TaskShellState => current;
-
-export function useTaskShells(): TaskShellState {
-  return useSyncExternalStore(subscribe, getSnapshot);
-}
+export const useTaskShells = store.useState;
 
 export const taskShells = {
-  request: (taskId: string, open: TaskShellOpen): void =>
-    set(enqueueShell(current, taskId, open)),
-  take: (taskId: string): void => set(takeShells(current, taskId)),
+  request: store.enqueue,
+  take: store.take,
 };
-
-// --- pane input mailbox -------------------------------------------------------
-
-/** Text waiting for a pane that has no live shell yet, by panel id. */
-const waiting = new Map<string, string[]>();
-/** Live panes' writers, by panel id. */
-const writers = new Map<string, (text: string) => void>();
-
-/** Type `line` (and Enter) into the pane's shell: now when it is live, else once it is. */
-export function sendPaneLine(panelId: string, line: string): void {
-  const text = `${line}\r`;
-  const write = writers.get(panelId);
-  if (write) {
-    write(text);
-    return;
-  }
-  waiting.set(panelId, [...(waiting.get(panelId) ?? []), text]);
-}
-
-/** A pane's shell is ready: deliver what waited, then write directly. Returns the unregister. */
-export function registerPaneWriter(
-  panelId: string,
-  write: (text: string) => void,
-): () => void {
-  writers.set(panelId, write);
-  const queued = waiting.get(panelId);
-  waiting.delete(panelId);
-  for (const text of queued ?? []) write(text);
-  return () => {
-    if (writers.get(panelId) === write) writers.delete(panelId);
-  };
-}

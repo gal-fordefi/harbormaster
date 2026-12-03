@@ -25,6 +25,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import logoGlyph from "../../../../build/logo-glyph.svg?raw";
 import type {
   AuditEntry,
+  InboxButton,
+  InboxButtonAction,
+  ResolveInboxItemResult,
   Task,
   TaskMessage,
   TaskPhase,
@@ -128,6 +131,66 @@ const KIND_GLYPH: Record<InboxKind, { icon: ReactNode; label: string }> = {
 function actionTitle(action: InboxAction): string {
   return action.key ? `${action.label} (${action.key})` : action.label;
 }
+
+interface InboxButtonEffectDeps {
+  onOpenTask: (taskId: string) => void;
+  onShowBoard?: ((taskIds: string[]) => void) | undefined;
+  onOpenAutomations?: (() => void) | undefined;
+}
+
+/** Exhaustive renderer side-effect table for resolved inbox buttons. */
+const INBOX_BUTTON_EFFECTS: Record<
+  InboxButtonAction,
+  (
+    result: ResolveInboxItemResult,
+    button: InboxButton,
+    deps: InboxButtonEffectDeps,
+  ) => void
+> = {
+  dismiss: () => {},
+  snooze: () => {},
+  undoImport: () => {},
+  openTask: (result, _button, deps) => {
+    if (result.taskId) deps.onOpenTask(result.taskId);
+  },
+  showBoard: (result, _button, deps) => {
+    deps.onShowBoard?.(result.taskIds ?? []);
+  },
+  openAutomations: (_result, _button, deps) => {
+    deps.onOpenAutomations?.();
+  },
+  signAndPush: (result, _button, deps) => {
+    if (!result.signAndPush) return;
+    // The commit runs in the user's own shell in the task, so a signing key
+    // can prompt; core's refresh sweep resolves the item once pushed.
+    const plan = result.signAndPush;
+    taskShells.request(plan.taskId, { cwd: plan.cwd, command: plan.command });
+    deps.onOpenTask(plan.taskId);
+  },
+  slackSend: () => {
+    pushToast("Sent to Slack", "success");
+  },
+  jiraApply: (result) => {
+    if (result.jira) pushToast(result.jira.detail, "success");
+  },
+  createTask: (result, button, deps) => {
+    if (!result.taskId) return;
+    const created = result.taskId;
+    pushToast(`Created: ${button.label}`, "success", {
+      label: "Open",
+      run: () => deps.onOpenTask(created),
+    });
+  },
+  requestReviewers: (result) => {
+    if (!result.requestedReviewers?.length) return;
+    pushToast(
+      `Requested review from ${result.requestedReviewers
+        .map((login) => `@${login}`)
+        .join(", ")}`,
+      "success",
+    );
+  },
+};
 
 /**
  * The inbox view. `active` gates its keys (it stays mounted while hidden);
@@ -281,41 +344,12 @@ export function InboxView({
             entry.id,
             { buttonId },
           );
-          if (button?.action === "openTask" && result.taskId) {
-            onOpenTask(result.taskId);
-          } else if (button?.action === "showBoard") {
-            onShowBoard?.(result.taskIds ?? []);
-          } else if (button?.action === "openAutomations") {
-            onOpenAutomations?.();
-          } else if (button?.action === "signAndPush" && result.signAndPush) {
-            // The commit runs in the user's own shell in the task, so a
-            // signing key can prompt; core resolves the item after the push.
-            const plan = result.signAndPush;
-            taskShells.request(plan.taskId, {
-              cwd: plan.cwd,
-              command: plan.command,
+          if (button) {
+            INBOX_BUTTON_EFFECTS[button.action](result, button, {
+              onOpenTask,
+              onShowBoard,
+              onOpenAutomations,
             });
-            onOpenTask(plan.taskId);
-          } else if (button?.action === "slackSend") {
-            pushToast("Sent to Slack", "success");
-          } else if (button?.action === "jiraApply" && result.jira) {
-            pushToast(result.jira.detail, "success");
-          } else if (button?.action === "createTask" && result.taskId) {
-            const created = result.taskId;
-            pushToast(`Created: ${button.label}`, "success", {
-              label: "Open",
-              run: () => onOpenTask(created),
-            });
-          } else if (
-            button?.action === "requestReviewers" &&
-            result.requestedReviewers?.length
-          ) {
-            pushToast(
-              `Requested review from ${result.requestedReviewers
-                .map((login) => `@${login}`)
-                .join(", ")}`,
-              "success",
-            );
           }
         } catch (error) {
           pushToast(error instanceof Error ? error.message : String(error));

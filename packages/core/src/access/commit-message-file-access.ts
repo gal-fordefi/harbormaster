@@ -10,7 +10,7 @@ import type { CommitMessageFileAccess } from "../contracts/sign-gate.js";
 export class LocalCommitMessageFileAccess implements CommitMessageFileAccess {
   constructor(private readonly dir: string) {}
 
-  private path(taskId: string): string {
+  path(taskId: string): string {
     // Task ids are UUIDs, but never trust a path component.
     return join(this.dir, `${taskId.replace(/[^A-Za-z0-9._-]/g, "_")}.txt`);
   }

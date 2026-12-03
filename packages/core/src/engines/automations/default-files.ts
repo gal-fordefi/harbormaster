@@ -79,7 +79,8 @@ const PR_CARE_BLOCKS: readonly DefaultAutomationBlock[] = [
             (failing runs: \${facts.github.?failingRunIds.orValue([]).join(", ")};
             \`gh pr checks \${task.pr.number}\` lists them all). Fix the cause with
             the smallest safe change, run the repository's checks locally, then
-            commit and push as your task's instructions say. If the failure is
+            stage and propose the commit with \`propose_commit\` or commit and
+            push, as your task's instructions specify. If the failure is
             infrastructure, a missing secret or a flake you cannot fix safely,
             stop and tell the user the root cause instead.
             (Automated PR care nudge \${facts.prcare.ciAttempts} of \${facts.prcare.cap}.)
@@ -136,9 +137,10 @@ const PR_CARE_BLOCKS: readonly DefaultAutomationBlock[] = [
             Your PR \${task.pr.url} has merge conflicts with its base branch.
             Fetch the base branch, merge it into this branch (or rebase, if your
             task's instructions say so) and resolve the conflicts keeping both
-            sides' intent, run the repository's checks locally, then commit and
-            push. If the two intents genuinely conflict, abort the merge and ask
-            the user. (Automated PR care nudge \${facts.prcare.conflictAttempts} of \${facts.prcare.cap}.)
+            sides' intent, run the repository's checks locally, then stage and
+            propose the commit with \`propose_commit\` or commit and push, as your
+            task's instructions specify. If the two intents genuinely conflict,
+            abort the merge and ask the user. (Automated PR care nudge \${facts.prcare.conflictAttempts} of \${facts.prcare.cap}.)
 `,
   },
   {
@@ -180,10 +182,11 @@ const PR_CARE_BLOCKS: readonly DefaultAutomationBlock[] = [
             the reviewThreads of the PR through \`gh api graphql\`). Leave alone
             every thread the user already replied to: never post over the user's
             own conversation. For each other thread: fix what is valid with the
-            smallest safe change, run the checks, commit and push as your task's
-            instructions say, then reply on the thread with what you did (or why
-            the finding does not apply). Never resolve a human reviewer's thread
-            yourself; design or scope questions go to the user.
+            smallest safe change, run the checks, then stage and propose the
+            commit with \`propose_commit\` or commit and push, as your task's
+            instructions specify, and reply on the thread with what you did (or
+            why the finding does not apply). Never resolve a human reviewer's
+            thread yourself; design or scope questions go to the user.
             (Automated PR care nudge \${facts.prcare.threadsAttempts} of \${facts.prcare.cap}.)
 `,
   },
@@ -487,8 +490,9 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
                 status: '\${facts.jira.doneStatus}'
                 comment: '\${facts.jira.commentOnDone}'
                 event: '\${facts.jira.doneTrigger}'
-                prUrl: '\${facts.github.?url.orValue("")}'
+                prUrl: '\${task.pr != null && task.pr.url != null ? task.pr.url : facts.github.?url.orValue("")}'
                 prNumber: '\${task.pr == null ? 0 : task.pr.number}'
+                prTitle: '\${task.title}'
                 repository: '\${task.repository == null ? "" : task.repository}'
             - { label: Dismiss, action: dismiss }
 `,

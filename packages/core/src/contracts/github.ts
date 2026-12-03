@@ -13,6 +13,16 @@ export interface CommitLogEntry {
   subject: string;
 }
 
+/** One `statusCheckRollup.contexts` entry as read from GitHub GraphQL (plain wire data; rules live in `engines/pr-care.ts`). */
+export interface PullRequestCheckContext {
+  kind: "check-run" | "status-context";
+  name: string;
+  /** CheckRun `conclusion` or StatusContext `state`, raw uppercase/nullable. */
+  verdict: string;
+  url?: string;
+  at?: string;
+}
+
 /** GitHub's live view of one pull request, as refreshed into `Task.pr`. */
 export interface PullRequestStatus {
   number: number;
@@ -61,7 +71,9 @@ export interface PullRequestStatus {
   labels?: string[];
   /** GitHub's `mergeable`, lowercased (`conflicting`: merge conflicts with the base). Batched lookups only. */
   mergeable?: "mergeable" | "conflicting" | "unknown";
-  /** Names of the head commit's failing checks, sorted (newest run per name). Batched lookups only. */
+  /** Raw head-commit check contexts from GraphQL (`engines/pr-care.ts` derives failing names & run ids). */
+  checkContexts?: PullRequestCheckContext[];
+  /** Names of the head commit's failing checks, sorted (when precomputed by a test/backend). */
   failingChecks?: string[];
   /** GitHub Actions run ids of the failing checks (`gh run view <id> --log-failed`), sorted. */
   failingRunIds?: string[];

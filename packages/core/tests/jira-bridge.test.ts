@@ -20,7 +20,6 @@ import type {
 import type {
   Clock,
   JiraAccess,
-  JiraAdfDocument,
   JiraIssue,
   JiraSite,
   JiraTransition,
@@ -74,15 +73,9 @@ class FakeJira implements JiraAccess {
   async transitions(): Promise<JiraTransition[]> {
     return this.available;
   }
-  async transition(
-    _site: JiraSite,
-    key: string,
-    transition: { id: string } | { name: string },
-  ) {
-    this.writes.push({ verb: "transition", key, value: transition });
-    const target = this.available.find(
-      (t) => "id" in transition && t.id === transition.id,
-    );
+  async transition(_site: JiraSite, key: string, transitionId: string) {
+    this.writes.push({ verb: "transition", key, value: transitionId });
+    const target = this.available.find((t) => t.id === transitionId);
     const current = this.issues.get(key);
     if (current && target) {
       this.issues.set(key, {
@@ -92,7 +85,7 @@ class FakeJira implements JiraAccess {
       });
     }
   }
-  async comment(_site: JiraSite, key: string, body: string | JiraAdfDocument) {
+  async comment(_site: JiraSite, key: string, body: string) {
     this.writes.push({ verb: "comment", key, value: body });
     return { id: "c1" };
   }
@@ -252,7 +245,7 @@ describe("Jira bridge through createCore", () => {
     });
     expect(result.item.resolvedBy).toBe(applyId);
     expect(f.jira.writes).toEqual([
-      { verb: "transition", key: "HM-12", value: { id: "21" } },
+      { verb: "transition", key: "HM-12", value: "21" },
     ]);
     const audit = await f.core.commands.listEvents({ taskId: task.id });
     expect(
@@ -287,12 +280,12 @@ describe("Jira bridge through createCore", () => {
       buttonId: done?.buttons[0]?.id as string,
     });
     expect(f.jira.writes.slice(1)).toEqual([
-      { verb: "transition", key: "HM-12", value: { id: "31" } },
+      { verb: "transition", key: "HM-12", value: "31" },
       {
         verb: "comment",
         key: "HM-12",
         value:
-          "**PR merged, 1 Dec.** [acme/repo#7](https://github.com/acme/repo/pull/7) merged.",
+          "**PR merged, 1 Dec.** [acme/repo#7](https://github.com/acme/repo/pull/7) merged — Fix login.",
       },
     ]);
   });

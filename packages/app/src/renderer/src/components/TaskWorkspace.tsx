@@ -10,11 +10,11 @@ import "dockview-react/dist/styles/dockview.css";
 import { RefreshCw, X } from "lucide-react";
 import type { TaskPhase } from "../../../preload/api";
 import { flattenBoard, useBoard, useManualRefresh } from "../core-client";
+import { sendPaneLine } from "../lib/pane-input-mailbox";
 import { modKeyLabel } from "../lib/platform";
 import { registerWorkspaceFocus } from "../lib/renderer-diagnostics";
 import { registerReviewSource } from "../lib/review-close";
 import {
-  sendPaneLine,
   signPanelId,
   type TaskShellOpen,
   taskShells,

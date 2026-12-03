@@ -7,6 +7,11 @@
 
 import type { InboxItem } from "./inbox.js";
 
+/** Keychain generic-password service the Slack user token is stored under. */
+export const SLACK_KEYCHAIN_SERVICE = "harbormaster-slack";
+/** Longest Slack reply/message text kept in facts and audit logs. */
+export const SLACK_REPLY_TEXT_MAX = 500;
+
 /** A parsed Slack message permalink. */
 export interface SlackPermalink {
   /** The permalink as found (trailing punctuation trimmed). */

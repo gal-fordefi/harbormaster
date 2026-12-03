@@ -9,11 +9,22 @@
 import type {
   CommitLogEntry,
   PullRequestAccess,
+  PullRequestCheckContext,
   PullRequestSearchHit,
   PullRequestStatus,
 } from "../contracts/github.js";
+import type { CoreLogger } from "../contracts/logger.js";
+import {
+  defaultGhExecute,
+  type GhExecute,
+  ghRepoSlug,
+  githubApiPath,
+  githubHostnameArgs,
+  githubOwnerAndName,
+} from "../utilities/github-repo-id.js";
 import { LruMap } from "../utilities/lru-map.js";
-import { LONG_RUN_TIMEOUT_MS, type RunOptions, run } from "../utilities/run.js";
+import { normalizeRemoteIdentity } from "../utilities/remote-identity.js";
+import { logErrorMessage } from "../utilities/timed.js";
 
 interface GhReview {
   state?: string;
@@ -53,8 +64,7 @@ interface GhPr {
     lastAuthorActivityAt?: string;
     lastReviewerActivityAt?: string;
     mergeable?: NonNullable<PullRequestStatus["mergeable"]>;
-    failingChecks?: string[];
-    failingRunIds?: string[];
+    checkContexts?: PullRequestCheckContext[];
     body?: string;
   };
 }
@@ -101,15 +111,7 @@ export interface GqlCheckContext {
   createdAt?: string | null;
 }
 
-export type Execute = (
-  command: string,
-  args: string[],
-  cwd?: string,
-  options?: RunOptions,
-) => Promise<string>;
-
-/** Overrides the `gh` binary (and only `gh`) for e2e: a tiny fake CLI stands in for a real GitHub login. Mirrors `HARBORMASTER_PI_COMMAND` (see `harness/pi-adapter.ts`). */
-const GH_COMMAND_ENV = "HARBORMASTER_GH_COMMAND";
+export type Execute = GhExecute;
 
 /** Branches per batched GraphQL lookup: keeps one query's node budget small. */
 const STATUS_BATCH_SIZE = 20;
@@ -157,16 +159,8 @@ export class GithubPrAccess implements PullRequestAccess {
   private readonly untouchedThreads = new LruMap<string, number>(MEMO_CAPACITY);
 
   constructor(
-    private readonly execute: Execute = (command, args, cwd, options) =>
-      run(
-        command === "gh" ? process.env[GH_COMMAND_ENV] || "gh" : command,
-        args,
-        cwd,
-        // A push runs the user's pre-push hooks: allow it the long limit.
-        command === "git" && args[0] === "push"
-          ? { timeoutMs: LONG_RUN_TIMEOUT_MS }
-          : options,
-      ),
+    private readonly execute: Execute = defaultGhExecute,
+    private readonly logger?: CoreLogger,
   ) {}
 
   async containsCommit(
@@ -478,68 +472,17 @@ export class GithubPrAccess implements PullRequestAccess {
     }
     const numbers = [...wanted.keys()];
     if (numbers.length === 0) return;
-    const { owner, name } = this.ownerAndName(repositoryId);
+    const { owner, name } = githubOwnerAndName(repositoryId);
     for (let start = 0; start < numbers.length; start += STATUS_BATCH_SIZE) {
       const chunk = numbers.slice(start, start + STATUS_BATCH_SIZE);
-      const query = [
-        `query($owner: String!, $name: String!, ${chunk.map((_, index) => `$n${index}: Int!`).join(", ")}) {`,
-        "  repository(owner: $owner, name: $name) {",
-        ...chunk.map(
-          (_, index) =>
-            `    p${index}: pullRequest(number: $n${index}) { ${THREAD_PARTICIPATION_FIELDS} }`,
-        ),
-        "  }",
-        "}",
-      ].join("\n");
-      let repository:
-        | Record<
-            string,
-            {
-              reviewThreads?: {
-                nodes?: Array<{
-                  isResolved?: boolean;
-                  comments?: {
-                    nodes?: Array<{ viewerDidAuthor?: boolean } | null> | null;
-                  } | null;
-                } | null> | null;
-              } | null;
-            } | null
-          >
-        | undefined;
-      try {
-        const output = await this.execute(
-          "gh",
-          [
-            "api",
-            "graphql",
-            "-f",
-            `query=${query}`,
-            "-f",
-            `owner=${owner}`,
-            "-f",
-            `name=${name}`,
-            ...chunk.flatMap((number, index) => ["-F", `n${index}=${number}`]),
-            ...this.hostnameArgs(repositoryId),
-          ],
-          undefined,
-          { timeoutMs: STATUS_LOOKUP_TIMEOUT_MS },
-        );
-        repository = (
-          JSON.parse(output) as { data?: { repository?: typeof repository } }
-        ).data?.repository;
-      } catch {
-        return;
-      }
-      chunk.forEach((number, index) => {
-        const threads = repository?.[`p${index}`]?.reviewThreads?.nodes;
-        if (!Array.isArray(threads)) return;
-        const untouched = threads.filter(
-          (thread) =>
-            thread?.isResolved === false &&
-            !(thread.comments?.nodes ?? []).some(
-              (comment) => comment?.viewerDidAuthor === true,
-            ),
-        ).length;
+      const counts = await this.fetchUntouchedThreadsBatch(
+        repositoryId,
+        owner,
+        name,
+        chunk,
+      );
+      if (!counts) continue;
+      for (const [number, untouched] of counts) {
         for (const status of wanted.get(number) ?? []) {
           status.unresolvedThreadsUntouched = untouched;
           this.untouchedThreads.set(
@@ -547,8 +490,77 @@ export class GithubPrAccess implements PullRequestAccess {
             untouched,
           );
         }
-      });
+      }
     }
+  }
+
+  private async fetchUntouchedThreadsBatch(
+    repositoryId: string,
+    owner: string,
+    name: string,
+    chunk: readonly number[],
+  ): Promise<Map<number, number> | undefined> {
+    const query = [
+      `query($owner: String!, $name: String!, ${chunk.map((_, index) => `$n${index}: Int!`).join(", ")}) {`,
+      "  repository(owner: $owner, name: $name) {",
+      ...chunk.map(
+        (_, index) =>
+          `    p${index}: pullRequest(number: $n${index}) { ${THREAD_PARTICIPATION_FIELDS} }`,
+      ),
+      "  }",
+      "}",
+    ].join("\n");
+    let repository:
+      | Record<
+          string,
+          {
+            reviewThreads?: {
+              nodes?: Array<{
+                isResolved?: boolean;
+                comments?: {
+                  nodes?: Array<{ viewerDidAuthor?: boolean } | null> | null;
+                } | null;
+              } | null> | null;
+            } | null;
+          } | null
+        >
+      | undefined;
+    try {
+      const output = await this.execute(
+        "gh",
+        [
+          "api",
+          "graphql",
+          "-f",
+          `query=${query}`,
+          "-f",
+          `owner=${owner}`,
+          "-f",
+          `name=${name}`,
+          ...chunk.flatMap((number, index) => ["-F", `n${index}=${number}`]),
+          ...githubHostnameArgs(repositoryId),
+        ],
+        undefined,
+        { timeoutMs: STATUS_LOOKUP_TIMEOUT_MS },
+      );
+      repository = (
+        JSON.parse(output) as { data?: { repository?: typeof repository } }
+      ).data?.repository;
+    } catch (error) {
+      this.logger?.warn(
+        "github",
+        `untouched-threads lookup failed for ${repositoryId}`,
+        { error: logErrorMessage(error) },
+      );
+      return undefined;
+    }
+    const counts = new Map<number, number>();
+    chunk.forEach((number, index) => {
+      const threads = repository?.[`p${index}`]?.reviewThreads?.nodes;
+      if (!Array.isArray(threads)) return;
+      counts.set(number, countUntouchedThreads(threads));
+    });
+    return counts;
   }
 
   async view(
@@ -629,10 +641,7 @@ export class GithubPrAccess implements PullRequestAccess {
     for (const node of nodes) {
       if (!node?.number || !node.url || !node.repository?.url) continue;
       hits.push({
-        repository: node.repository.url
-          .replace(/^[a-z]+:\/\//i, "")
-          .replace(/\/$/, "")
-          .toLowerCase(),
+        repository: normalizeRemoteIdentity(node.repository.url),
         number: node.number,
         url: node.url,
         title: node.title ?? "",
@@ -679,11 +688,11 @@ export class GithubPrAccess implements PullRequestAccess {
     const lastAuthorActivityAt = latest(authorTimes);
     const lastReviewerActivityAt = latest(reviewerTimes);
     const rollup = head?.statusCheckRollup?.state;
-    // No rollup at all: the head has no checks, so none fail.
-    const failing = head?.statusCheckRollup?.contexts?.nodes
-      ? summarizeFailingChecks(head.statusCheckRollup.contexts.nodes)
+    // No rollup at all: the head has no checks (empty context list).
+    const checkContexts = head?.statusCheckRollup?.contexts?.nodes
+      ? mapCheckContexts(head.statusCheckRollup.contexts.nodes)
       : head && !head.statusCheckRollup
-        ? { names: [], runIds: [] }
+        ? []
         : undefined;
     const mergeable = node.mergeable?.toLowerCase();
     return this.toStatus(
@@ -708,9 +717,7 @@ export class GithubPrAccess implements PullRequestAccess {
           mergeable === "unknown"
             ? { mergeable }
             : {}),
-          ...(failing
-            ? { failingChecks: failing.names, failingRunIds: failing.runIds }
-            : {}),
+          ...(checkContexts !== undefined ? { checkContexts } : {}),
           ...(typeof node.body === "string" ? { body: node.body } : {}),
         },
       },
@@ -787,7 +794,7 @@ export class GithubPrAccess implements PullRequestAccess {
 
   /** `owner/repo`, derived from a normalized `host/owner/repo` repository id. */
   private apiPath(repositoryId: string): string {
-    return this.repoParts(repositoryId).path;
+    return githubApiPath(repositoryId);
   }
 
   /**
@@ -795,37 +802,17 @@ export class GithubPrAccess implements PullRequestAccess {
    * repositories are never silently resolved against github.com.
    */
   private ghRepo(repositoryId: string): string {
-    const { host, path } = this.repoParts(repositoryId);
-    return host ? `${host}/${path}` : path;
+    return ghRepoSlug(repositoryId);
   }
 
   /** `gh api` takes the host as a flag; github.com is gh's own default. */
   private hostnameArgs(repositoryId: string): string[] {
-    const { host } = this.repoParts(repositoryId);
-    return !host || host === "github.com" ? [] : ["--hostname", host];
+    return githubHostnameArgs(repositoryId);
   }
 
   /** GraphQL's `repository(owner:, name:)` arguments for a normalized repository id. */
   private ownerAndName(repositoryId: string): { owner: string; name: string } {
-    const [owner, ...rest] = this.repoParts(repositoryId).path.split("/");
-    const name = rest.join("/");
-    if (!owner || !name) {
-      throw new Error(
-        `Cannot derive owner/repo from repository id: ${repositoryId}`,
-      );
-    }
-    return { owner, name };
-  }
-
-  private repoParts(repositoryId: string): { host: string; path: string } {
-    const parts = repositoryId.split("/");
-    // A local-path remote (fixtures) yields an empty host: no host flag.
-    if (parts.length < 3 || !parts[1] || !parts[2]) {
-      throw new Error(
-        `Cannot derive owner/repo from repository id: ${repositoryId}`,
-      );
-    }
-    return { host: parts[0] ?? "", path: parts.slice(1).join("/") };
+    return githubOwnerAndName(repositoryId);
   }
 }
 
@@ -890,31 +877,11 @@ function untouchedKey(repositoryId: string, status: PullRequestStatus): string {
   ].join("\u0000");
 }
 
-/** Check-run conclusions and status states PR Ops counts as failing. */
-const FAILING_CHECK_STATES = new Set([
-  "FAILURE",
-  "ERROR",
-  "TIMED_OUT",
-  "ACTION_REQUIRED",
-  "STARTUP_FAILURE",
-  "CANCELLED",
-]);
-
-/**
- * The failing checks of a head commit's rollup (PR Ops'
- * `dedupe_status_checks` + `ci_failed`): one entry per check name, the
- * newest run winning (a re-run that passed clears an earlier failure), and
- * unexpanded matrix placeholders (`${{ matrix.x }}`) that were cancelled
- * dropped. Names sorted; the GitHub Actions run ids parsed from the
- * failing checks' URLs, deduplicated and sorted.
- */
-export function summarizeFailingChecks(
+/** Map raw GraphQL `statusCheckRollup.contexts` nodes into plain contract entries (filtering/deduping live in `engines/pr-care.ts`). */
+function mapCheckContexts(
   contexts: ReadonlyArray<GqlCheckContext | null>,
-): { names: string[]; runIds: string[] } {
-  const newest = new Map<
-    string,
-    { failing: boolean; runId?: string; at: string }
-  >();
+): PullRequestCheckContext[] {
+  const mapped: PullRequestCheckContext[] = [];
   for (const context of contexts) {
     if (!context) continue;
     const isStatus = context.__typename === "StatusContext";
@@ -923,38 +890,37 @@ export function summarizeFailingChecks(
     const verdict = (
       isStatus ? (context.state ?? "") : (context.conclusion ?? "")
     ).toUpperCase();
-    if (verdict === "CANCELLED" && name.includes("${{")) continue;
     const url = (isStatus ? context.targetUrl : context.detailsUrl) ?? "";
-    const runId = /\/actions\/runs\/(\d+)/.exec(url)?.[1];
     const at =
       (isStatus
         ? context.createdAt
         : (context.completedAt ?? context.startedAt)) ?? "";
-    const entry = {
-      failing: FAILING_CHECK_STATES.has(verdict),
-      ...(runId ? { runId } : {}),
-      at,
-    };
-    const previous = newest.get(name);
-    if (!previous || isNewerCheck(entry, previous)) newest.set(name, entry);
+    mapped.push({
+      kind: isStatus ? "status-context" : "check-run",
+      name,
+      verdict,
+      ...(url ? { url } : {}),
+      ...(at ? { at } : {}),
+    });
   }
-  const failing = [...newest].filter(([, entry]) => entry.failing);
-  return {
-    names: failing.map(([name]) => name).sort(),
-    runIds: [
-      ...new Set(failing.flatMap(([, entry]) => entry.runId ?? [])),
-    ].sort((a, b) => Number(a) - Number(b)),
-  };
+  return mapped;
 }
 
-function isNewerCheck(
-  candidate: { runId?: string; at: string },
-  current: { runId?: string; at: string },
-): boolean {
-  if (candidate.runId && current.runId && candidate.runId !== current.runId) {
-    return Number(candidate.runId) > Number(current.runId);
-  }
-  return candidate.at >= current.at;
+function countUntouchedThreads(
+  threads: ReadonlyArray<{
+    isResolved?: boolean;
+    comments?: {
+      nodes?: Array<{ viewerDidAuthor?: boolean } | null> | null;
+    } | null;
+  } | null>,
+): number {
+  return threads.filter(
+    (thread) =>
+      thread?.isResolved === false &&
+      !(thread.comments?.nodes ?? []).some(
+        (comment) => comment?.viewerDidAuthor === true,
+      ),
+  ).length;
 }
 
 /** The newest of some ISO timestamps (undefined entries ignored). */

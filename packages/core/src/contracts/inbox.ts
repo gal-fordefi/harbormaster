@@ -10,6 +10,23 @@ import type { JiraApplyResult } from "./jira.js";
 import type { SignAndPushPlan } from "./sign-gate.js";
 import type { SlackPostResult } from "./slack.js";
 
+/** Every inbox button action supported by `CoreCommands.resolveInboxItem`. */
+export const INBOX_BUTTON_ACTIONS = [
+  "openTask",
+  "createTask",
+  "dismiss",
+  "snooze",
+  "showBoard",
+  "undoImport",
+  "openAutomations",
+  "signAndPush",
+  "slackSend",
+  "jiraApply",
+  "requestReviewers",
+] as const;
+
+export type InboxButtonAction = (typeof INBOX_BUTTON_ACTIONS)[number];
+
 /** One button on an inbox item; `resolveInboxItem(id, { buttonId })` runs it. */
 export interface InboxButton {
   id: string;
@@ -33,18 +50,7 @@ export interface InboxButton {
    * `requestReviewers`: requests reviews on GitHub (`with` = `RequestReviewersButtonInput`)
    * and resolves the item (the logins come back as `requestedReviewers`).
    */
-  action:
-    | "openTask"
-    | "createTask"
-    | "dismiss"
-    | "snooze"
-    | "showBoard"
-    | "undoImport"
-    | "openAutomations"
-    | "signAndPush"
-    | "slackSend"
-    | "jiraApply"
-    | "requestReviewers";
+  action: InboxButtonAction;
   with?: Record<string, unknown>;
 }
 

@@ -296,4 +296,34 @@ describe.skipIf(!gitAvailable)("Sign & Push gate", () => {
       `git push -u origin ${task.branch}`,
     );
   });
+
+  it("Sign & push rejects proposals whose persisted worktree or messageFile no longer match the task", async () => {
+    const f = await fixture({ launch: { commitPolicy: "human-signs" } });
+    const { task, worktree } = await launch(f);
+    await writeFile(join(worktree, "fix.txt"), "fixed\n");
+    await git(["add", "fix.txt"], worktree);
+    const { inboxItemId } = await f.core.commands.proposeCommit(task.id, {
+      message: "Fix",
+    });
+
+    // Tamper with the persisted inbox item's messageFile / worktreePath.
+    const inboxPath = join(f.stateDir, "inbox", "items.json");
+    const raw = JSON.parse(await readFile(inboxPath, "utf8")) as {
+      items: Array<{
+        id: string;
+        buttons: Array<{ with?: Record<string, unknown> }>;
+      }>;
+    };
+    const item = raw.items.find((entry) => entry.id === inboxItemId);
+    if (item?.buttons[0]?.with) {
+      item.buttons[0].with.messageFile = "/tmp/other.txt";
+    }
+    await writeFile(inboxPath, JSON.stringify(raw, null, 2));
+
+    await expect(
+      f.core.commands.resolveInboxItem(inboxItemId, {
+        buttonId: "sign-and-push",
+      }),
+    ).rejects.toThrow(/stale or invalid/i);
+  });
 });

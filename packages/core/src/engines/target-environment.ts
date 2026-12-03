@@ -16,14 +16,6 @@ export type TargetEnvironmentName = "production" | "pre" | "staging" | "none";
 /** The target that means "no deployment to wait for". */
 export const NO_DEPLOY_TARGET = "none";
 
-/** Every normalized target name, for help texts and errors. */
-export const TARGET_ENVIRONMENT_NAMES: readonly TargetEnvironmentName[] = [
-  "production",
-  "pre",
-  "staging",
-  "none",
-];
-
 const ALIASES: Readonly<Record<string, TargetEnvironmentName>> = {
   prod: "production",
   production: "production",

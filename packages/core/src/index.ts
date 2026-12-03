@@ -6,7 +6,6 @@
 // this boundary — it must stay daemon-ready (see /docs/design-decisions.md "Layering").
 
 import { homedir } from "node:os";
-import { join } from "node:path";
 import {
   AgentProcessAccess,
   ClaudeSessionsReader,
@@ -195,7 +194,7 @@ export function createCore(options: CoreOptions = {}): Core {
   );
   const scratch = new LocalScratchWorkspaceAccess(paths.scratchDir);
   const pullRequests = timedPullRequestAccess(
-    options.pullRequests ?? new GithubPrAccess(),
+    options.pullRequests ?? new GithubPrAccess(undefined, logger),
     logger,
   );
   const reviewers =
@@ -275,9 +274,7 @@ export function createCore(options: CoreOptions = {}): Core {
     inbox: new JsonInboxAccess(paths.inboxFile, paths.inboxLockFile),
     signGate: {
       staging: new LocalGitStagingAccess(),
-      messages: new LocalCommitMessageFileAccess(
-        join(paths.root, "commit-proposals"),
-      ),
+      messages: new LocalCommitMessageFileAccess(paths.commitProposalsDir),
     },
     ...(jira ? { jira } : {}),
     onboarding: options.onboarding ?? new LocalOnboardingProbeAccess(),

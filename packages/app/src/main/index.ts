@@ -2595,8 +2595,20 @@ function registerShellIpc(): void {
         // discovered repository actually lives there, and the configured
         // Jira site (both looked up on demand).
         const [repositories, settings] = await Promise.all([
-          core.commands.listRepositories().catch(() => []),
-          core.commands.getSettings().catch(() => undefined),
+          core.commands.listRepositories().catch((error: unknown) => {
+            console.warn(
+              "[main] shell:openExternal could not list repositories:",
+              error,
+            );
+            return [];
+          }),
+          core.commands.getSettings().catch((error: unknown) => {
+            console.warn(
+              "[main] shell:openExternal could not read settings:",
+              error,
+            );
+            return undefined;
+          }),
         ]);
         const jiraHost = jiraHostFromSiteUrl(
           settings?.sources.find((source) => source.id === "jira")?.settings

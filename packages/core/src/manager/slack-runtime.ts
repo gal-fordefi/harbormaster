@@ -12,19 +12,26 @@ import type { InboxButton, InboxItem } from "../contracts/inbox.js";
 import type { CoreLogger } from "../contracts/logger.js";
 import type { Task } from "../contracts/model.js";
 import type { IdGenerator } from "../contracts/services.js";
-import type {
-  SlackAccess,
-  SlackDraftInput,
-  SlackDraftResult,
-  SlackPostResult,
-  SlackSendButtonInput,
+import {
+  SLACK_KEYCHAIN_SERVICE,
+  SLACK_REPLY_TEXT_MAX,
+  type SlackAccess,
+  type SlackDraftInput,
+  type SlackDraftResult,
+  type SlackPostResult,
+  type SlackSendButtonInput,
 } from "../contracts/slack.js";
+import { taskSubject } from "../engines/automations/snapshot-diff.js";
 import {
   parseSlackPermalink,
   SLACK_CHANNEL_ID,
-  truncateText,
 } from "../engines/slack-permalink.js";
-import { logErrorMessage } from "../utilities/timed.js";
+import {
+  errorMessage,
+  logErrorMessage,
+  truncateText,
+} from "../utilities/timed.js";
+import { safeAppendAudit } from "./audit-append.js";
 
 /** Longest draft text (Slack itself takes far more; a draft is a reply, not a document). */
 export const SLACK_DRAFT_MAX = 8000;
@@ -77,7 +84,7 @@ export class SlackRuntime {
         send,
         connected
           ? undefined
-          : "Slack is not connected yet: Send fails until a token is stored in the keychain (service harbormaster-slack).",
+          : `Slack is not connected yet: Send fails until a token is stored in the keychain (service ${SLACK_KEYCHAIN_SERVICE}).`,
       ),
       buttons: [
         {
@@ -111,35 +118,43 @@ export class SlackRuntime {
         text: input.text,
         ...(input.threadTs ? { threadTs: input.threadTs } : {}),
       });
-      await this.audit({
-        kind: "event",
-        at,
-        ...(item.taskId ? { taskId: item.taskId } : {}),
-        event: {
-          specversion: "1.0",
-          id: this.deps.ids.next(),
-          source: "slack",
-          type: "slack.message.sent",
-          ...(item.taskId ? { subject: `task/${item.taskId}` } : {}),
-          time: at,
-          datacontenttype: "application/json",
-          data: {
-            inboxItemId: item.id,
-            channelId: posted.channelId,
-            ts: posted.ts,
-            ...(input.threadTs ? { threadTs: input.threadTs } : {}),
-            ...(posted.permalink ? { permalink: posted.permalink } : {}),
-            text: truncateText(input.text, 500),
+      await safeAppendAudit(
+        this.deps.audit,
+        [
+          {
+            kind: "event",
+            at,
+            ...(item.taskId ? { taskId: item.taskId } : {}),
+            event: {
+              specversion: "1.0",
+              id: this.deps.ids.next(),
+              source: "slack",
+              type: "slack.message.sent",
+              ...(item.taskId ? { subject: taskSubject(item.taskId) } : {}),
+              time: at,
+              datacontenttype: "application/json",
+              data: {
+                inboxItemId: item.id,
+                channelId: posted.channelId,
+                ts: posted.ts,
+                ...(input.threadTs ? { threadTs: input.threadTs } : {}),
+                ...(posted.permalink ? { permalink: posted.permalink } : {}),
+                text: truncateText(input.text, SLACK_REPLY_TEXT_MAX),
+              },
+            },
           },
-        },
-      });
+        ],
+        this.deps.logger,
+        "slack",
+        "could not write the audit log",
+      );
       this.deps.logger?.info("slack", "draft sent", {
         taskId: item.taskId,
         outcome: "ok",
       });
       return posted;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       await this.deps.updateInboxItem(item.id, (current) => ({
         ...current,
         body: draftBody(
@@ -147,12 +162,20 @@ export class SlackRuntime {
           `Send failed (${at}): ${message}. Press Send to retry.`,
         ),
       }));
-      await this.audit({
-        kind: "warning",
-        at,
-        ...(item.taskId ? { taskId: item.taskId } : {}),
-        message: `Slack send failed for "${item.title}": ${message}`,
-      });
+      await safeAppendAudit(
+        this.deps.audit,
+        [
+          {
+            kind: "warning",
+            at,
+            ...(item.taskId ? { taskId: item.taskId } : {}),
+            message: `Slack send failed for "${item.title}": ${message}`,
+          },
+        ],
+        this.deps.logger,
+        "slack",
+        "could not write the audit log",
+      );
       this.deps.logger?.warn("slack", "draft send failed", {
         taskId: item.taskId,
         outcome: "failed",
@@ -161,18 +184,6 @@ export class SlackRuntime {
       throw new Error(`Slack send failed: ${message}`);
     } finally {
       this.sending.delete(item.id);
-    }
-  }
-
-  private async audit(
-    entry: Parameters<AuditLogAccess["append"]>[0][number],
-  ): Promise<void> {
-    try {
-      await this.deps.audit?.append([entry]);
-    } catch (error) {
-      this.deps.logger?.warn("slack", "could not write the audit log", {
-        error: logErrorMessage(error),
-      });
     }
   }
 }
@@ -229,8 +240,12 @@ function draftBody(input: SlackSendButtonInput, note?: string): string {
 
 function sendInput(button: InboxButton): SlackSendButtonInput {
   const value = button.with ?? {};
-  if (typeof value.channelId !== "string" || typeof value.text !== "string") {
-    throw new Error("slackSend needs a channelId and a text");
+  if (
+    typeof value.channelId !== "string" ||
+    !SLACK_CHANNEL_ID.test(value.channelId) ||
+    typeof value.text !== "string"
+  ) {
+    throw new Error("slackSend needs a valid channelId and a text");
   }
   return {
     channelId: value.channelId,
