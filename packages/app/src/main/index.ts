@@ -63,6 +63,7 @@ import {
   HttpVersionAccess,
   harnessLaunchCommand,
   isConnectivityError,
+  JiraRestAccess,
   PI_HARNESS_ID,
   PTY_TYPING_CHANNEL,
   parsePullRequestUrl,
@@ -151,6 +152,7 @@ import {
   describeStartupDecision,
   type StartupDecision,
 } from "./instance-guard";
+import { jiraE2eFetch } from "./jira-e2e-fetch";
 import { launchRefusal } from "./launch-prepare";
 import { createLogDedupe } from "./log-dedupe";
 import { applyLoginShellPath, loginShellPathAtStart } from "./login-shell-path";
@@ -502,9 +504,23 @@ const importOptions = {
     ? { processes: staticImportProcesses(importProcessesFile) }
     : {}),
 };
+const jiraFixture = process.env.HARBORMASTER_E2E_JIRA_FIXTURE;
 const core = createCore({
   stateDir: activeStateDir,
   ...(Object.keys(importOptions).length > 0 ? { import: importOptions } : {}),
+  ...(jiraFixture
+    ? {
+        jira: new JiraRestAccess({
+          fetch: jiraE2eFetch(jiraFixture),
+          env: {
+            HARBORMASTER_JIRA_EMAIL:
+              process.env.HARBORMASTER_JIRA_EMAIL ?? "e2e@acme.dev",
+            HARBORMASTER_JIRA_TOKEN:
+              process.env.HARBORMASTER_JIRA_TOKEN ?? "e2e-token",
+          },
+        }),
+      }
+    : {}),
   logger: consoleCoreLogger(console),
   // The `errors` source watches this log (and its rotated siblings).
   appLogFile: mainLogPath,
@@ -1485,6 +1501,9 @@ function registerCoreIpc(): void {
     "core:listTaskUsage",
     (_event, query: TaskUsageQuery | undefined) =>
       core.commands.listTaskUsage(query),
+  );
+  ipcMain.handle("core:listJiraTickets", (_event, options) =>
+    core.commands.listJiraTickets(options),
   );
   ipcMain.handle("core:refreshTaskUsage", (_event, taskId: string) =>
     core.commands.refreshTaskUsage(taskId),

@@ -70,6 +70,22 @@ class FakeJira implements JiraAccess {
   async issue(_site: JiraSite, key: string) {
     return this.issues.get(key);
   }
+  async search(
+    _site: JiraSite,
+    request: import("../src/contracts/jira.js").JiraSearchRequest,
+  ) {
+    const issues = [...this.issues.values()];
+    if (request.jql.includes("currentUser")) {
+      return issues.filter((issue) => issue.statusCategory !== "done");
+    }
+    const keys = [...request.jql.matchAll(/"([A-Z][A-Z0-9]+-\d+)"/g)].map(
+      (match) => match[1],
+    );
+    if (keys.length > 0) {
+      return issues.filter((issue) => keys.includes(issue.key));
+    }
+    return issues.slice(0, request.maxResults);
+  }
   async transitions(): Promise<JiraTransition[]> {
     return this.available;
   }

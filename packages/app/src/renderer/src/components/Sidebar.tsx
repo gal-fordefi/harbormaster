@@ -28,6 +28,7 @@ import {
   Gauge,
   Inbox,
   LayoutGrid,
+  Ticket,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -58,6 +59,7 @@ import { defaultOpenInApp } from "../lib/open-in";
 import {
   automationsShortcutLabel,
   boardShortcutLabel,
+  jiraShortcutLabel,
   modKeyLabel,
   sidebarShortcutLabel,
 } from "../lib/platform";
@@ -388,6 +390,7 @@ function SortableGroupSection({
  */
 /** The Costs row's tooltip (docs/costs.md). */
 const COSTS_TITLE = "Costs: token usage per task (est. at list price)";
+const JIRA_TITLE = "Jira: open tickets assigned to you and linked from tasks";
 
 export function Sidebar({
   focusedTaskId,
@@ -407,6 +410,8 @@ export function Sidebar({
   automationsActive,
   onOpenCosts,
   costsActive,
+  onOpenJira,
+  jiraActive,
   onNewTask,
   draftLabel,
   draftFocused,
@@ -443,6 +448,10 @@ export function Sidebar({
   onOpenCosts: () => void;
   /** The Costs page is showing. */
   costsActive: boolean;
+  /** Toggle the Jira page (App owns it; same as Cmd/Ctrl+Shift+J). */
+  onOpenJira: () => void;
+  /** The Jira page is showing. */
+  jiraActive: boolean;
   /** Open/focus THE new-task draft (same path as Cmd/Ctrl+N). */
   onNewTask: () => void;
   /** Live label of the new-task draft row; `null` = no draft exists. */
@@ -466,6 +475,7 @@ export function Sidebar({
       ? `Inbox: ${inboxCount} need${inboxCount === 1 ? "s" : ""} you (${modKeyLabel()}I)`
       : `Inbox: nothing needs you (${modKeyLabel()}I)`;
   const automationsShortcut = automationsShortcutLabel();
+  const jiraShortcut = jiraShortcutLabel();
   const boardShortcut = boardShortcutLabel();
   const hideTitle = `Hide sidebar (${sidebarShortcutLabel()})`;
   const automationsTitle = `Automations: what each one says and did (${automationsShortcut})`;
@@ -1399,6 +1409,15 @@ export function Sidebar({
             onClick={onOpenCosts}
             testId="costs-button-compact"
           />
+          <SidebarNavItem
+            compact
+            icon={<Ticket aria-hidden />}
+            label="Jira"
+            active={jiraActive}
+            title={JIRA_TITLE}
+            onClick={onOpenJira}
+            testId="jira-button-compact"
+          />
         </nav>
         <div className="mt-1 flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
           {draftLabel !== null && (
@@ -1502,6 +1521,15 @@ export function Sidebar({
           title={COSTS_TITLE}
           onClick={onOpenCosts}
           testId="costs-button"
+        />
+        <SidebarNavItem
+          icon={<Ticket aria-hidden />}
+          label="Jira"
+          shortcut={jiraShortcut}
+          active={jiraActive}
+          title={JIRA_TITLE}
+          onClick={onOpenJira}
+          testId="jira-button"
         />
       </nav>
       <div className="flex items-center gap-2 px-3 pb-2 pt-3">

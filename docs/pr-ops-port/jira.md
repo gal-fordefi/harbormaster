@@ -92,14 +92,36 @@ Atlassian-MCP-through-a-headless-agent path is a follow-up.
 `proposeDone`, `doneTrigger`. Snapshot diffs give `jira.issue.appeared`,
 `.statusChanged`, `.proposeReviewChanged`, … as for every source.
 
+## Jira page
+
+The sidebar **Jira** row (or **⌘⇧J** / **Ctrl+Shift+J**) opens a table of
+open work:
+
+- **Assigned to me:** JQL
+  `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`
+  (max 100 issues).
+- **Linked from tasks:** every Jira key on a non-done Harbormaster task from
+  `Task.jira` and the `jira` source facts, fetched with `key in (…) ORDER BY
+  updated DESC` when needed.
+
+Rows show key (opens the issue through the configured site allowlist),
+summary, status, type, priority, parent, linked Harbormaster task(s), linked
+PR(s), and updated time. Filter by text and by source (all / assigned / from
+tasks). **Refresh** bypasses core's in-memory cache (default TTL **3 minutes**).
+When `siteUrl` or credentials are missing, the page shows setup steps (keychain
+service `harbormaster-jira`, Settings) instead of a stack trace.
+
+`harbormaster jira list [--json] [--refresh]` uses the same command API.
+
 ## Limitations and follow-ups
 
 - Atlassian MCP path (PR Ops' headless `cursor-agent` sync/apply) is not ported.
 - No editable status/comment in the inbox before Apply (PR Ops' Jira Updates
   editor); edit the automation's `with` instead.
 - PR Ops' "remaining PRs" list in the progress comment, ticket creation for
-  PRs without a key, the Jira tab (grouped-by-ticket view) and PR-body key
-  detection are not ported.
+  PRs without a key, the old grouped-by-ticket chrome from PR Ops' Jira tab,
+  and PR-body key detection are not ported (the Harbormaster Jira page is a
+  flat sorted table).
 - Facts refresh only while automations are on; a proposal for an open PR is
   not withdrawn when the PR later merges (dismiss it).
 - A user addon whose source id is `jira` is now shadowed by the built-in

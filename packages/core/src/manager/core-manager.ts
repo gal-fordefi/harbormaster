@@ -6459,6 +6459,12 @@ export class CoreManager implements CoreCommands {
 
   // --- Costs: per-task token usage (docs/costs.md) -----------------------
 
+  async listJiraTickets(
+    options?: import("../contracts/jira.js").ListJiraTicketsOptions,
+  ): Promise<import("../contracts/jira.js").ListJiraTicketsResult> {
+    return this.jira.listTickets(options);
+  }
+
   async listTaskUsage(query?: TaskUsageQuery): Promise<TaskUsageRow[]> {
     const tasks = await this.deps.tasks.listTasks();
     // Tasks the backfill drain has yet to count are listed as `pending`

@@ -39,6 +39,8 @@ import type {
   ListEventsFilter,
   ListImportCandidatesInput,
   ListInboxOptions,
+  ListJiraTicketsOptions,
+  ListJiraTicketsResult,
   ListSlashCommandsInput,
   MessageMode,
   OnboardingState,
@@ -130,11 +132,14 @@ export type {
   InboxButtonAction,
   InboxItem,
   InboxPriorityInput,
+  JiraListRow,
   KnownLocation,
   LaunchSettings,
   LaunchTaskInput,
   ListEventsFilter,
   ListImportCandidatesInput,
+  ListJiraTicketsOptions,
+  ListJiraTicketsResult,
   ListSlashCommandsInput,
   MessageAttachment,
   MessageMode,
@@ -591,6 +596,10 @@ export interface HarbormasterApi {
     setTaskHold(taskId: string, hold: boolean): Promise<Task>;
     /** Every task with computed usage, filtered by `query`, most tokens first; parents carry their children's roll-up (docs/costs.md). See `CoreCommands.listTaskUsage`. */
     listTaskUsage(query?: TaskUsageQuery): Promise<TaskUsageRow[]>;
+    /** Open Jira tickets for the Jira page. See `CoreCommands.listJiraTickets`. */
+    listJiraTickets(
+      options?: ListJiraTicketsOptions,
+    ): Promise<ListJiraTicketsResult>;
     /** Recompute one task's usage from its session files now (the usage popover's refresh). See `CoreCommands.refreshTaskUsage`. */
     refreshTaskUsage(taskId: string): Promise<TaskUsage | undefined>;
     /** Current effective launch settings (concurrency cap, default model, default agent, permission bypass; repository-aware when given one), for the composer without touching config files. See `CoreCommands.getLaunchSettings`. */

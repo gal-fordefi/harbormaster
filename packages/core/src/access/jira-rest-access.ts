@@ -13,6 +13,7 @@ import {
   JiraAuthError,
   type JiraIssue,
   JiraRateLimitError,
+  type JiraSearchRequest,
   type JiraSite,
   type JiraStatusCategory,
   type JiraTransition,
@@ -44,6 +45,7 @@ export interface JiraRestAccessOptions {
 }
 
 const ISSUE_FIELDS = "summary,status,priority,assignee,issuetype,parent,labels";
+const SEARCH_FIELDS = `${ISSUE_FIELDS},updated`;
 
 export class JiraRestAccess implements JiraAccess {
   private readonly get: typeof fetch;
@@ -77,6 +79,24 @@ export class JiraRestAccess implements JiraAccess {
     );
     if (response.status === 404) return undefined;
     return toIssue(site, key, response.json);
+  }
+
+  async search(
+    site: JiraSite,
+    request: JiraSearchRequest,
+  ): Promise<JiraIssue[]> {
+    const maxResults = Math.max(1, Math.min(request.maxResults, 100));
+    const response = await this.request(site, "POST", "/search/jql", {
+      jql: request.jql,
+      maxResults,
+      fields: SEARCH_FIELDS.split(","),
+    });
+    const raw = (response.json ?? {}) as { issues?: unknown[] };
+    const list = Array.isArray(raw.issues) ? raw.issues : [];
+    return list.flatMap((entry) => {
+      const issue = toIssue(site, "", entry);
+      return issue.key ? [issue] : [];
+    });
   }
 
   async transitions(site: JiraSite, key: string): Promise<JiraTransition[]> {
@@ -278,6 +298,11 @@ function toIssue(site: JiraSite, requested: string, json: unknown): JiraIssue {
   const priority = name(fields.priority);
   const assignee = name(fields.assignee);
   const issueType = name(fields.issuetype);
+  const updatedRaw = fields.updated;
+  const updatedAt =
+    typeof updatedRaw === "string" && updatedRaw.trim()
+      ? updatedRaw.trim()
+      : undefined;
   return {
     key,
     summary: typeof fields.summary === "string" ? fields.summary : "",
@@ -302,6 +327,7 @@ function toIssue(site: JiraSite, requested: string, json: unknown): JiraIssue {
         )
       : [],
     url: `${site.siteUrl}/browse/${encodeURIComponent(key)}`,
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 
