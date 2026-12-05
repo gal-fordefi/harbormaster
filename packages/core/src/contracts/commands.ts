@@ -242,6 +242,12 @@ export interface CreateTaskInput extends TaskAgentInput {
    * worktree created yet (Start = `moveTask` out of the backlog).
    */
   start?: boolean;
+  /**
+   * Land in this stage (or phase id) instead of backlog / the type's first
+   * in-progress stage. Does not imply `start`: a worktree is still created
+   * only when `start` is true.
+   */
+  stageId?: string;
 }
 
 export interface UpdateTaskInput {
