@@ -177,6 +177,7 @@ function usage(): string {
     "  import apply <candidateId>... [--preselected] [--fork <id>]... [--older] [--json]",
     "                                            Import listed items as tasks (titles/sessions: import_apply --json)",
     "  import undo <batchId> [--json]            Undo an import batch (untouched tasks are removed, touched ones kept)",
+    "  import-pr-ops [--state <path>] [--dry-run] [--json]  One-time import of PR Ops tasks and escalations",
     "  resume list [query] [--older] [--json]    The user's recent agent conversations, newest first (only when asked)",
     "  resume <sessionId> [--fork | --move-here] [--older] [--json]",
     "                                            Make one conversation a task bound to resume it (--move-here closes the herdr pane that holds it)",
@@ -1224,6 +1225,24 @@ export async function main(
     }
     if (command === "import") {
       return await runImport(rest, socketPath, caller, io);
+    }
+    if (command === "import-pr-ops") {
+      const flags = parseFlags(rest);
+      if (rest.some((token) => !token.startsWith("--"))) {
+        throw new UsageError(
+          "usage: import-pr-ops [--state <path>] [--dry-run] [--json]",
+        );
+      }
+      return await runOp(
+        "import_pr_ops",
+        {
+          ...(flags.get("state") ? { state: flags.get("state") } : {}),
+          ...(flags.has("dry-run") ? { dryRun: true } : {}),
+        },
+        flags,
+        socketPath,
+        io,
+      );
     }
     if (command === "resume") {
       return await runResume(rest, socketPath, caller, io);
