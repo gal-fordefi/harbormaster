@@ -186,6 +186,7 @@ function usage(): string {
     "  automations check [--task <id>] [--replay <from>] [--json]  Dry run over recorded events",
     "  addons list [--json]                      Built-in sources and installed addons",
     "  hold <taskId> [--off] [--json]            Put a task on hold (PR care leaves it alone); --off releases it",
+    "  jira list [--refresh] [--json]            Open Jira tickets (assigned + linked from tasks)",
     "  usage [--from <date>] [--to <date>] [--repository <id>] [--harness <id>] [--model <id>] [--include-archived] [--json]",
     "                                            Per-task token usage, most tokens first (default: all time); --json exports the rows",
     "  usage refresh <taskId> [--json]           Recompute one task's token usage from its session files",
@@ -1301,6 +1302,16 @@ export async function main(
     }
     if (command === "review") {
       return await runReview(rest, socketPath, caller, io);
+    }
+    if (command === "jira") {
+      const [verb, ...flagArgs] = rest;
+      const flags = parseFlags(flagArgs);
+      if (verb === "list") {
+        const refresh =
+          flags.get("refresh") === "true" ? { refresh: true } : {};
+        return await runOp("jira_list", refresh, flags, socketPath, io);
+      }
+      throw new UsageError("usage: jira list [--json] [--refresh]");
     }
     if (command === "usage") {
       return await runUsage(rest, socketPath, io);

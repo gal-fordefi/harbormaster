@@ -250,6 +250,10 @@ const api: HarbormasterApi = {
       ipcRenderer.invoke("core:setTaskHold", taskId, hold),
     listTaskUsage: (query?: TaskUsageQuery): Promise<TaskUsageRow[]> =>
       ipcRenderer.invoke("core:listTaskUsage", query),
+    listJiraTickets: (
+      options?: import("./api.js").ListJiraTicketsOptions,
+    ): Promise<import("./api.js").ListJiraTicketsResult> =>
+      ipcRenderer.invoke("core:listJiraTickets", options),
     refreshTaskUsage: (taskId: string): Promise<TaskUsage | undefined> =>
       ipcRenderer.invoke("core:refreshTaskUsage", taskId),
     getLaunchSettings: (repositoryId?: string): Promise<LaunchSettings> =>

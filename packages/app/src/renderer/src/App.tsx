@@ -14,6 +14,7 @@ import { ConnectivityBanner } from "./components/ConnectivityBanner";
 import { CostsView } from "./components/CostsView";
 import { ImportDialogHost } from "./components/ImportDialog";
 import { InboxHeaderButton, InboxView } from "./components/InboxView";
+import { JiraView } from "./components/JiraView";
 import {
   NewTaskComposer,
   type NewTaskOutcome,
@@ -94,18 +95,20 @@ type View =
   | "inbox"
   | "automations"
   | "costs"
+  | "jira"
   | "settings";
 /**
  * The pages shown in place of the task workspace (the sidebar stays, as it
  * does for the board; a page's Esc returns to the view it was opened from).
  */
-type Page = "inbox" | "automations" | "costs" | "settings";
+type Page = "inbox" | "automations" | "costs" | "jira" | "settings";
 
 function isPage(view: View): view is Page {
   return (
     view === "inbox" ||
     view === "automations" ||
     view === "costs" ||
+    view === "jira" ||
     view === "settings"
   );
 }
@@ -183,6 +186,7 @@ export function App({
     [togglePage],
   );
   const openCosts = useCallback(() => togglePage("costs"), [togglePage]);
+  const openJira = useCallback(() => togglePage("jira"), [togglePage]);
   const toggleBoard = useCallback(() => {
     setView((current) => (current === "board" ? "workspace" : "board"));
   }, []);
@@ -647,6 +651,11 @@ export function App({
         openAutomations();
         return;
       }
+      if (key === "j" && event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        openJira();
+        return;
+      }
       if (key === "n") {
         // No dialog already open, and not mid-typing in some unrelated field
         // (see lib/keyboard-guard.ts) — matches the board's single-key guard.
@@ -663,6 +672,7 @@ export function App({
     openDraft,
     openInbox,
     openAutomations,
+    openJira,
     openSettings,
     toggleBoard,
   ]);
@@ -808,6 +818,8 @@ export function App({
             automationsActive={view === "automations"}
             onOpenCosts={openCosts}
             costsActive={view === "costs"}
+            onOpenJira={openJira}
+            jiraActive={view === "jira"}
             onNewTask={openDefaultDraft}
             draftLabel={draft ? draftLabel(draft) : null}
             draftFocused={draftFocused}
@@ -916,6 +928,20 @@ export function App({
                 onOpenTask={(taskId) => {
                   selectTask(taskId);
                   setView("workspace");
+                }}
+                onBack={leavePage}
+              />
+            )}
+            {view === "jira" && (
+              <JiraView
+                active={view === "jira" && takeover === null}
+                onOpenTask={(taskId) => {
+                  selectTask(taskId);
+                  setView("workspace");
+                }}
+                onOpenSettings={() => {
+                  setSettingsSection("sources");
+                  openSettings();
                 }}
                 onBack={leavePage}
               />

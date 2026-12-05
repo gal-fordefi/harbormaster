@@ -31,3 +31,10 @@ export function automationsShortcutLabel(
 ): string {
   return isMacPlatform(platform) ? "⌘⇧R" : "Ctrl+Shift+R";
 }
+
+/** The Jira page shortcut: "⌘⇧J" on macOS, "Ctrl+Shift+J" elsewhere. */
+export function jiraShortcutLabel(
+  platform: string = navigator.platform,
+): string {
+  return isMacPlatform(platform) ? "⌘⇧J" : "Ctrl+Shift+J";
+}
