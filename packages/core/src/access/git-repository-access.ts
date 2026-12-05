@@ -29,7 +29,11 @@ import type {
   RepositoryCheckout,
   RepositoryInfo,
 } from "../contracts/workspace.js";
-import { normalizeRemoteIdentity } from "../utilities/remote-identity.js";
+import {
+  normalizeRemoteIdentity,
+  remoteSshHost,
+  withRemoteSshHost,
+} from "../utilities/remote-identity.js";
 import { LONG_RUN_TIMEOUT_MS, run, tryRun } from "../utilities/run.js";
 
 // Re-exported: callers (and tests) historically import it from here.
@@ -59,6 +63,21 @@ export interface LocalGitRepositoryAccessOptions {
   discoveryTtlMs?: number;
   /** Clock for the TTL (tests). */
   now?: () => number;
+  /** An SSH host alias's real hostname (default: `ssh -G`, which reads `~/.ssh/config` without connecting). */
+  resolveSshHostName?: (host: string) => Promise<string | undefined>;
+}
+
+/** Hosts kept as they are, and real hostnames that stand for another (GitHub's SSH-over-443 endpoint). */
+const UNRESOLVED_SSH_HOSTS = new Set(["github.com"]);
+const CANONICAL_SSH_HOST: Readonly<Record<string, string>> = {
+  "ssh.github.com": "github.com",
+};
+
+async function sshConfigHostName(host: string): Promise<string | undefined> {
+  const config = await tryRun("ssh", ["-G", "--", host], undefined, {
+    timeoutMs: 5_000,
+  });
+  return config?.match(/^hostname (\S+)$/m)?.[1];
 }
 
 interface DiscoveryCacheEntry {
@@ -85,10 +104,41 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
   private discoveryCache: DiscoveryCacheEntry | undefined;
   private readonly discoveryTtlMs: number;
   private readonly now: () => number;
+  private readonly resolveSshHostName: (
+    host: string,
+  ) => Promise<string | undefined>;
+  private readonly sshHostNames = new Map<string, Promise<string>>();
 
   constructor(options: LocalGitRepositoryAccessOptions = {}) {
     this.discoveryTtlMs = options.discoveryTtlMs ?? DISCOVERY_CACHE_TTL_MS;
     this.now = options.now ?? Date.now;
+    this.resolveSshHostName = options.resolveSshHostName ?? sshConfigHostName;
+  }
+
+  /**
+   * A remote's repository id, with an SSH host alias resolved to its real
+   * hostname: `git@github.com-work:org/repo` is `github.com/org/repo`, the
+   * id GitHub reports for the same repository.
+   */
+  private async repositoryIdentity(remoteUrl: string): Promise<string> {
+    const host = remoteSshHost(remoteUrl);
+    if (!host || UNRESOLVED_SSH_HOSTS.has(host.toLowerCase())) {
+      return normalizeRemoteIdentity(remoteUrl);
+    }
+    let hostName = this.sshHostNames.get(host);
+    if (!hostName) {
+      hostName = this.resolveSshHostName(host).then(
+        (resolved) => {
+          const name = resolved?.toLowerCase() ?? host;
+          return CANONICAL_SSH_HOST[name] ?? name;
+        },
+        () => host,
+      );
+      this.sshHostNames.set(host, hostName);
+    }
+    return normalizeRemoteIdentity(
+      withRemoteSshHost(remoteUrl, await hostName),
+    );
   }
 
   async discoverRepositories(
@@ -146,7 +196,7 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
       if (isWorkTree !== "true") continue;
       const descriptor = await this.describeCheckout(checkout);
       const id = descriptor.remoteUrl
-        ? normalizeRemoteIdentity(descriptor.remoteUrl)
+        ? await this.repositoryIdentity(descriptor.remoteUrl)
         : descriptor.commonDir;
       const group = groups.get(id);
       if (group) {
@@ -220,7 +270,7 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
   ): Promise<RepositoryInfo> {
     const root = resolve(codeRoot);
     const target = join(root, repoNameFromUrl(cloneUrl));
-    const wantedId = normalizeRemoteIdentity(cloneUrl);
+    const wantedId = await this.repositoryIdentity(cloneUrl);
     const alreadyThere = await fsAccess(target).then(
       () => true,
       () => false,
@@ -241,7 +291,7 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
       );
       if (
         !existingRemote ||
-        normalizeRemoteIdentity(existingRemote) !== wantedId
+        (await this.repositoryIdentity(existingRemote)) !== wantedId
       ) {
         throw new Error(
           `"${target}" already exists with a different origin (expected ${cloneUrl})`,
@@ -291,7 +341,7 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
       root,
     );
     const defaultBranch = await this.resolveDefaultBranch(root);
-    const id = remoteUrl ? normalizeRemoteIdentity(remoteUrl) : root;
+    const id = remoteUrl ? await this.repositoryIdentity(remoteUrl) : root;
     return {
       id,
       root,
@@ -336,7 +386,7 @@ export class LocalGitRepositoryAccess implements GitRepositoryAccess {
       return {
         kind: linked ? "worktree" : "checkout",
         repositoryId: remoteUrl
-          ? normalizeRemoteIdentity(remoteUrl)
+          ? await this.repositoryIdentity(remoteUrl)
           : commonDir,
         mainCheckout,
         ...(branch ? { branch } : {}),

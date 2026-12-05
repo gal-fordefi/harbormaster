@@ -27,6 +27,10 @@ import {
 } from "../src/access/git-worktree-access.js";
 import { DirtyWorktreeError } from "../src/contracts/workspace.js";
 import {
+  remoteSshHost,
+  withRemoteSshHost,
+} from "../src/utilities/remote-identity.js";
+import {
   execFileRunner,
   type ProcessRunRequest,
   setProcessRunner,
@@ -113,6 +117,53 @@ describe.skipIf(!gitAvailable)("LocalGitRepositoryAccess", () => {
       remoteUrl: "git@github.com:acme/harbor-repo.git",
       checkouts: [{ root: f.checkout, isPrimary: true }],
     });
+  });
+
+  it("resolves an SSH host alias so the id matches the one GitHub reports, once per host", async () => {
+    const f = await fixture();
+    const aliased = join(f.code, "harbor-repo-work");
+    await git(["clone", f.bare, aliased]);
+    await git(
+      [
+        "remote",
+        "set-url",
+        "origin",
+        "git@github.com-work:acme/harbor-work.git",
+      ],
+      aliased,
+    );
+    const asked: string[] = [];
+    const access = new LocalGitRepositoryAccess({
+      resolveSshHostName: async (host) => {
+        asked.push(host);
+        return host === "github.com-work" ? "github.com" : undefined;
+      },
+    });
+    const repos = await access.discoverRepositories(f.code);
+    expect(repos.map((repo) => repo.id)).toEqual([
+      "github.com/acme/harbor-repo",
+      "github.com/acme/harbor-work",
+    ]);
+    expect(await access.inspectFolder(aliased)).toMatchObject({
+      kind: "checkout",
+      repositoryId: "github.com/acme/harbor-work",
+    });
+    expect(asked).toEqual(["github.com-work"]);
+  });
+
+  it("keeps an SSH host alias the resolver cannot resolve", async () => {
+    const f = await fixture();
+    await git(
+      ["remote", "set-url", "origin", "git@unknown-alias:acme/harbor-repo.git"],
+      f.checkout,
+    );
+    const access = new LocalGitRepositoryAccess({
+      resolveSshHostName: async () => {
+        throw new Error("ssh missing");
+      },
+    });
+    const repos = await access.discoverRepositories(f.code);
+    expect(repos[0]?.id).toBe("unknown-alias/acme/harbor-repo");
   });
 
   it("groups several checkouts of the same remote (widgets/widgets2/widgets3) into one RepositoryInfo, primary chosen alphabetically", async () => {
@@ -272,6 +323,23 @@ describe("normalizeRemoteIdentity", () => {
     expect(
       normalizeRemoteIdentity("https://github.com/ACME/Harbor-Repo/"),
     ).toBe("github.com/acme/harbor-repo");
+  });
+});
+
+describe("remoteSshHost / withRemoteSshHost", () => {
+  it("finds and replaces the SSH host of scp-style and ssh:// remotes only", () => {
+    expect(remoteSshHost("git@github.com-work:acme/repo.git")).toBe(
+      "github.com-work",
+    );
+    expect(remoteSshHost("ssh://git@gh-work:22/acme/repo.git")).toBe("gh-work");
+    expect(remoteSshHost("https://github.com/acme/repo.git")).toBeUndefined();
+    expect(remoteSshHost("git@-oProxyCommand=x:acme/repo")).toBeUndefined();
+    expect(
+      withRemoteSshHost("git@github.com-work:acme/repo.git", "github.com"),
+    ).toBe("git@github.com:acme/repo.git");
+    expect(
+      withRemoteSshHost("ssh://git@gh-work:22/acme/repo.git", "github.com"),
+    ).toBe("ssh://git@github.com:22/acme/repo.git");
   });
 });
 
