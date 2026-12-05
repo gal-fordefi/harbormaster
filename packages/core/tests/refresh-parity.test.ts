@@ -614,7 +614,13 @@ describe("automations config parity (#12, #13, #14)", () => {
       join(f.stateDir, "automations", "general.yaml"),
       "utf8",
     );
-    expect(general.match(/^ {2}- id: /gm)).toEqual(["  - id: "]);
+    expect(general.match(/^ {2}- id: /gm)).toEqual([
+      "  - id: ",
+      "  - id: ",
+      "  - id: ",
+    ]);
+    expect(general).toContain("- id: authored-pr-intake");
+    expect(general).toContain("- id: review-request-intake");
     expect(general).toContain("- id: harbormaster-error-inbox");
     // Only the Jira proposals (inbox items, never a move) ship in development.
     const development = await readFile(

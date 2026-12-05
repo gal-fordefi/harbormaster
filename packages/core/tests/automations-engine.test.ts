@@ -630,7 +630,8 @@ describe("the shipped files", () => {
     ]);
     expect(ids("types/chat.yaml")).toEqual([]);
     expect(ids("general.yaml")).toEqual([
-      "review-requested-inbox",
+      "authored-pr-intake",
+      "review-request-intake",
       "slack-reply-resume",
       "harbormaster-error-inbox",
     ]);
@@ -647,7 +648,11 @@ describe("the shipped files", () => {
       );
     // The Jira proposals never move a task: no mover owns them.
     expect(only({ movers: [] })).toEqual({
-      "general.yaml": ["harbormaster-error-inbox"],
+      "general.yaml": [
+        "authored-pr-intake",
+        "review-request-intake",
+        "harbormaster-error-inbox",
+      ],
       "types/development.yaml": ["jira-propose-review", "jira-propose-done"],
       "types/review.yaml": [],
       "types/chat.yaml": [],
@@ -666,9 +671,13 @@ describe("the shipped files", () => {
       "jira-propose-done",
     ]);
     expect(
-      only({ exclude: new Set(["deploy-land", "review-requested-inbox"]) }),
+      only({ exclude: new Set(["deploy-land", "review-request-intake"]) }),
     ).toMatchObject({
-      "general.yaml": ["slack-reply-resume", "harbormaster-error-inbox"],
+      "general.yaml": [
+        "authored-pr-intake",
+        "slack-reply-resume",
+        "harbormaster-error-inbox",
+      ],
     });
   });
 });

@@ -338,7 +338,8 @@ describe("the shipped default automations", () => {
       'task.pr.role == "reviewer"',
       "event.data.to == true",
     ),
-    "review-requested-inbox": undefined,
+    "authored-pr-intake": undefined,
+    "review-request-intake": undefined,
     "slack-reply-resume": all(
       'task.stage == "waiting-on-reply"',
       "event.data.to != null",

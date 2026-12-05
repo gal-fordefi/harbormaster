@@ -745,6 +745,7 @@ describe("GithubPrAccess rules-engine facts", () => {
                 number: 3,
                 url: "https://github.com/Acme/API/pull/3",
                 title: "Fix",
+                isDraft: true,
                 author: { login: "bob" },
                 repository: { url: "https://github.com/Acme/API" },
               },
@@ -765,6 +766,7 @@ describe("GithubPrAccess rules-engine facts", () => {
         url: "https://github.com/Acme/API/pull/3",
         title: "Fix",
         author: "bob",
+        isDraft: true,
       },
     ]);
     expect(execute.mock.calls[0]?.[1]).toContain(
