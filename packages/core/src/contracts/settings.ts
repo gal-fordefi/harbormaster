@@ -84,6 +84,7 @@ export const DEFAULT_NOTIFICATIONS_ENABLED = true;
  */
 export const DEFAULT_GITHUB_SEARCH_INTERVAL_MS = 5 * 60_000;
 export const DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS = false;
+export const DEFAULT_GITHUB_WATCH_AUTHORED_PRS = true;
 export const DEFAULT_GITHUB_WATCH_MENTIONS = false;
 /** The slack source's settings defaults (`sources.slack.settings.*`, engines/sources/slack-source.ts). */
 export const DEFAULT_SLACK_POLL_INTERVAL_MS = 120_000;
@@ -262,6 +263,14 @@ export const SETTINGS_DESCRIPTION: readonly SettingDescription[] = [
     default: DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
     title: "Create a task when someone requests my review",
     help: "Look for open pull requests that request your review.",
+    section: "github",
+  },
+  {
+    key: "sources.github.settings.watchAuthoredPrs",
+    type: "boolean",
+    default: DEFAULT_GITHUB_WATCH_AUTHORED_PRS,
+    title: "Create a task for each open PR I authored",
+    help: "Look for open pull requests you opened and track them on the board.",
     section: "github",
   },
   {

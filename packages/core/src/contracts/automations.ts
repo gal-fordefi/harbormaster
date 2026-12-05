@@ -248,6 +248,7 @@ export interface SearchedPullRequest {
   title: string;
   author?: string;
   updatedAt?: string;
+  isDraft?: boolean;
 }
 
 /** Everything a source's `snapshot` / `subscribe` is handed. */
@@ -491,6 +492,8 @@ export interface CreateTaskActionInput {
   pr?: number | string;
   role?: PullRequestRole;
   start?: boolean;
+  /** Stage or phase id for the new task (`in-review`, `waiting`, …); default backlog or in-progress from `start`. */
+  stage?: string;
 }
 
 /** `message` action input: a message to the event's task (or `to`). */

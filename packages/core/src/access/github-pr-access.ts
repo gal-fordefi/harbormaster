@@ -608,7 +608,7 @@ export class GithubPrAccess implements PullRequestAccess {
     const graphql = [
       "query($q: String!) {",
       "  search(query: $q, type: ISSUE, first: 50) {",
-      "    nodes { ... on PullRequest { number url title updatedAt author { login } repository { url } } }",
+      "    nodes { ... on PullRequest { number url title isDraft updatedAt author { login } repository { url } } }",
       "  }",
       "}",
     ].join("\n");
@@ -629,6 +629,7 @@ export class GithubPrAccess implements PullRequestAccess {
                 number?: number;
                 url?: string;
                 title?: string;
+                isDraft?: boolean;
                 updatedAt?: string;
                 author?: { login?: string } | null;
                 repository?: { url?: string } | null;
@@ -647,6 +648,7 @@ export class GithubPrAccess implements PullRequestAccess {
         title: node.title ?? "",
         ...(node.author?.login ? { author: node.author.login } : {}),
         ...(node.updatedAt ? { updatedAt: node.updatedAt } : {}),
+        ...(node.isDraft !== undefined ? { isDraft: node.isDraft } : {}),
       });
     }
     return hits;

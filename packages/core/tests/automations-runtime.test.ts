@@ -43,6 +43,14 @@ async function setup(files: Record<string, string>, config: object = {}) {
     JSON.stringify({
       automation: true,
       codeRoot: join(root, "Code"),
+      sources: {
+        github: {
+          settings: {
+            // Repository-less harness tests: no gh CLI; authored-PR search defaults on.
+            watchAuthoredPrs: false,
+          },
+        },
+      },
       ...config,
     }),
   );
@@ -326,7 +334,8 @@ describe("automations runtime through createCore", () => {
       problems: [],
     });
     expect(listing.general.automations.map((a) => a.id)).toEqual([
-      "review-requested-inbox",
+      "authored-pr-intake",
+      "review-request-intake",
       "slack-reply-resume",
       "harbormaster-error-inbox",
     ]);

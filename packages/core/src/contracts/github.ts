@@ -110,6 +110,7 @@ export interface PullRequestSearchHit {
   title: string;
   author?: string;
   updatedAt?: string;
+  isDraft?: boolean;
 }
 
 /**

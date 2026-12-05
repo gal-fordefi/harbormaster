@@ -3,7 +3,8 @@
 // already observed (one batched GraphQL call per repository, see
 // GithubPrAccess.statusMany), so the source adds no GitHub round trips of
 // its own. Opt-in unbound facts (settings `watchReviewRequests`,
-// `watchMentions`): open PRs requesting the viewer's review / mentioning
+// `watchAuthoredPrs`, `watchMentions`): open PRs you authored / requesting
+// the viewer's review / mentioning
 // the viewer (entities `reviewRequest` / `mention`), searched at most every
 // `searchIntervalMs`. Review requests come with how you were asked and are
 // filtered by the `reviewRequests*` settings (engines/review-request-filter.ts,
@@ -20,6 +21,7 @@ import type {
 import type { ReviewRequestHit } from "../../contracts/reviewers.js";
 import {
   DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
+  DEFAULT_GITHUB_WATCH_AUTHORED_PRS,
   DEFAULT_GITHUB_WATCH_MENTIONS,
   DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS,
   SETTINGS_DESCRIPTION,
@@ -32,6 +34,7 @@ import {
   DEFAULT_BLOCKER_PATTERNS,
   summarizeFailingChecks,
 } from "../pr-care.js";
+import { authoredPrFacts } from "../pr-intake.js";
 import {
   reviewRequestFilterSettings,
   reviewRequestSkipReason,
@@ -42,6 +45,7 @@ export const GITHUB_SOURCE_ID = "github";
 
 const UNBOUND_ENTITIES = {
   reviewRequest: "is:pr is:open review-requested:@me",
+  authoredPr: "is:pr is:open author:@me",
   mention: "is:pr is:open mentions:@me",
 } as const;
 
@@ -83,6 +87,13 @@ export const githubSource: Source = {
         description:
           "Emit github.reviewRequest.* for open PRs requesting your review.",
       },
+      watchAuthoredPrs: {
+        type: "boolean",
+        title: "Create a task for each open PR I authored",
+        default: DEFAULT_GITHUB_WATCH_AUTHORED_PRS,
+        description:
+          "Emit github.authoredPr.* for open pull requests you authored.",
+      },
       watchMentions: {
         type: "boolean",
         title: "Create a task when a pull request mentions me",
@@ -94,7 +105,8 @@ export const githubSource: Source = {
         title: "Check interval (ms)",
         minimum: 60000,
         default: DEFAULT_GITHUB_SEARCH_INTERVAL_MS,
-        description: "Minimum time between review-request/mention searches.",
+        description:
+          "Minimum time between review-request, authored-PR, and mention searches.",
       },
       ...reviewerSettingsSchema(),
       blockerPatterns: {
@@ -208,15 +220,21 @@ interface GithubCursor {
 async function unboundSnapshots(ctx: SourceContext): Promise<Snapshot[]> {
   const wanted = (
     Object.keys(UNBOUND_ENTITIES) as Array<keyof typeof UNBOUND_ENTITIES>
-  ).filter((entity) =>
-    entity === "reviewRequest"
-      ? typeof ctx.settings.watchReviewRequests === "boolean"
+  ).filter((entity) => {
+    if (entity === "reviewRequest") {
+      return typeof ctx.settings.watchReviewRequests === "boolean"
         ? ctx.settings.watchReviewRequests
-        : DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS
-      : typeof ctx.settings.watchMentions === "boolean"
-        ? ctx.settings.watchMentions
-        : DEFAULT_GITHUB_WATCH_MENTIONS,
-  );
+        : DEFAULT_GITHUB_WATCH_REVIEW_REQUESTS;
+    }
+    if (entity === "authoredPr") {
+      return typeof ctx.settings.watchAuthoredPrs === "boolean"
+        ? ctx.settings.watchAuthoredPrs
+        : DEFAULT_GITHUB_WATCH_AUTHORED_PRS;
+    }
+    return typeof ctx.settings.watchMentions === "boolean"
+      ? ctx.settings.watchMentions
+      : DEFAULT_GITHUB_WATCH_MENTIONS;
+  });
   const search = ctx.services.github.searchPullRequests;
   if (wanted.length === 0 || !search) return [];
   const cursor = (ctx.cursor ?? {}) as GithubCursor;
@@ -260,13 +278,18 @@ async function unboundSnapshots(ctx: SourceContext): Promise<Snapshot[]> {
         snapshots.push({
           subject: `github/${entity}/${hit.repository}#${hit.number}`,
           entity,
-          facts: searchFacts(hit),
+          facts:
+            entity === "authoredPr" ? authoredPrFacts(hit) : searchFacts(hit),
         });
       }
     } catch (error) {
-      ctx.warn(
-        `GitHub ${entity === "reviewRequest" ? "review-request" : "mention"} search failed: ${errorMessage(error)}`,
-      );
+      const label =
+        entity === "reviewRequest"
+          ? "review-request"
+          : entity === "authoredPr"
+            ? "authored-PR"
+            : "mention";
+      ctx.warn(`GitHub ${label} search failed: ${errorMessage(error)}`);
       snapshots.push(...keep(entity));
     }
   }

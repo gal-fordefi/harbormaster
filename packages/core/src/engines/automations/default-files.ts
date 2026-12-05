@@ -522,29 +522,49 @@ const AUTOMATION_BLOCKS: readonly DefaultAutomationBlock[] = [
 `,
   },
   {
-    id: "review-requested-inbox",
+    id: "authored-pr-intake",
     scope: "general",
-    mover: "github-review",
-    yaml: `  # Someone asked you for a review (needs config sources.github.settings
-  # .watchReviewRequests: true): an inbox item that can open a Review task.
-  - id: review-requested-inbox
-    label: Review request
+    alwaysShip: true,
+    yaml: `  # PR Ops port (docs/pr-ops-port/pr-intake.md): each open PR you authored
+  # becomes a Development task (needs sources.github.settings.watchAuthoredPrs).
+  # Lands in In review or In progress from draft state, backlog-style: no
+  # worktree until you Start (avoids colliding with an existing branch
+  # checkout). GitHub facts still refresh from the PR head branch name.
+  - id: authored-pr-intake
+    label: Authored PR intake
+    on: github.authoredPr.appeared
+    do:
+      - action: createTask
+        with:
+          title: '\${event.data.title}'
+          repository: '\${event.data.repository}'
+          pr: '\${event.data.number}'
+          role: author
+          type: development
+          start: false
+          stage: '\${event.data.isDraft == true ? "in-progress" : "in-review"}'
+`,
+  },
+  {
+    id: "review-request-intake",
+    scope: "general",
+    alwaysShip: true,
+    yaml: `  # PR Ops port: each filtered review request becomes a Review task in
+  # Reviewing (detached PR-head checkout; needs watchReviewRequests).
+  # Replaces the old review-requested-inbox automation so you do not get
+  # both a task and an inbox item for the same PR.
+  - id: review-request-intake
+    label: Review request intake
     on: github.reviewRequest.appeared
     do:
-      - action: inbox
+      - action: createTask
         with:
-          title: 'Review requested: \${event.data.title}'
-          body: '\${event.data.repository}#\${event.data.number} by \${event.data.author}'
-          buttons:
-            - label: Create review task
-              action: createTask
-              with:
-                title: 'Review: \${event.data.title}'
-                pr: '\${event.data.url}'
-                role: reviewer
-                type: review
-                start: true
-            - { label: Dismiss, action: dismiss }
+          title: 'Review: \${event.data.title}'
+          repository: '\${event.data.repository}'
+          pr: '\${event.data.number}'
+          role: reviewer
+          type: review
+          start: true
 `,
   },
   {

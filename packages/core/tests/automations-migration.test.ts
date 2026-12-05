@@ -105,6 +105,8 @@ describe("planning the migration", () => {
     const none = byVariant([]);
     // Only the non-mover inbox automations (error monitor, Jira proposals) are left.
     expect(Object.values(none).flatMap(ids)).toEqual([
+      "authored-pr-intake",
+      "review-request-intake",
       "harbormaster-error-inbox",
       "jira-propose-review",
       "jira-propose-done",

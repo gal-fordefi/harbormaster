@@ -82,6 +82,8 @@ const CREATE_TASK_FIELDS: Record<keyof CreateTaskActionInput, string> = {
   pr: "PR number or URL",
   role: "`author` | `reviewer`",
   start: "launch the agent right away",
+  stage:
+    "stage or phase id for the new task (`in-review`, `waiting`, …); default backlog or in-progress from `start`",
 };
 
 const MESSAGE_FIELDS: Record<keyof MessageActionInput, string> = {
@@ -338,10 +340,12 @@ Events are CloudEvents (\`event.id\`, \`event.source\`, \`event.type\`,
 Built-in sources and entities:
 
 - \`github.pr.*\`: the task's PR (fields below).
-- \`github.reviewRequest.*\` / \`github.mention.*\`: open PRs requesting your
-  review / mentioning you (opt-in: config.json
-  \`sources.github.settings.watchReviewRequests\` / \`watchMentions\`); data: \`repository\`, \`number\`,
-  \`url\`, \`title\`, \`author\`. No task.
+- \`github.reviewRequest.*\` / \`github.authoredPr.*\` / \`github.mention.*\`:
+  open PRs requesting your review / that you authored / that mention you
+  (opt-in: \`sources.github.settings.watchReviewRequests\` /
+  \`watchAuthoredPrs\` / \`watchMentions\`); data: \`repository\`, \`number\`,
+  \`url\`, \`title\`, \`author\` (\`isDraft\` on authored and review-request
+  hits). No task.
 - \`version-endpoint.deployment.*\`: a task in a deploy stage whose environment is
   hooked to \`version-endpoint\`.
 - \`slack.thread.*\`: the Slack thread a task waits on (its Slack stage

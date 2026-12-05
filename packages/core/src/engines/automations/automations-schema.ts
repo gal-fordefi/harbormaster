@@ -297,6 +297,11 @@ export const AUTOMATIONS_SCHEMA = {
         pr: { anyOf: [{ type: "integer" }, { type: "string" }] },
         role: { anyOf: [{ enum: ["author", "reviewer"] }, TEMPLATE] },
         start: { anyOf: [{ type: "boolean" }, TEMPLATE] },
+        stage: {
+          type: "string",
+          description:
+            "Stage or phase id for the new task (`in-review`, `waiting`, …); default backlog or in-progress from `start`.",
+        },
       },
     },
     messageInput: {

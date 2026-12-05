@@ -524,7 +524,7 @@ describe("github source", () => {
     let cursor: unknown;
     const make = (now: string, previous: Snapshot[] = []) => {
       const ctx = sourceContext([], {
-        settings: { watchReviewRequests: true },
+        settings: { watchReviewRequests: true, watchAuthoredPrs: false },
         now: () => new Date(now),
         cursor,
         setCursor: (next) => {
@@ -535,7 +535,13 @@ describe("github source", () => {
       ctx.services.github.searchPullRequests = search;
       return ctx;
     };
-    const off = sourceContext([]);
+    const off = sourceContext([], {
+      settings: {
+        watchReviewRequests: false,
+        watchAuthoredPrs: false,
+        watchMentions: false,
+      },
+    });
     off.services.github.searchPullRequests = search;
     expect(await githubSource.snapshot?.(off)).toEqual([]);
     expect(search).not.toHaveBeenCalled();
@@ -599,7 +605,11 @@ describe("github source", () => {
     const searchPullRequests = vi.fn(async () => []);
     const numbers = async (settings: Record<string, unknown>) => {
       const ctx = sourceContext([], {
-        settings: { watchReviewRequests: true, ...settings },
+        settings: {
+          watchReviewRequests: true,
+          watchAuthoredPrs: false,
+          ...settings,
+        },
         now: () => new Date("2026-01-10T00:00:00Z"),
       });
       ctx.services.github.searchPullRequests = searchPullRequests;
@@ -622,7 +632,7 @@ describe("github source", () => {
     expect(searchPullRequests).not.toHaveBeenCalled();
 
     const ctx = sourceContext([], {
-      settings: { watchReviewRequests: true },
+      settings: { watchReviewRequests: true, watchAuthoredPrs: false },
       now: () => new Date("2026-01-10T00:00:00Z"),
     });
     ctx.services.github.searchPullRequests = searchPullRequests;
