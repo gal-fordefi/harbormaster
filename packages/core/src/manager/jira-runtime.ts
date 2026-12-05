@@ -12,21 +12,33 @@ import type {
   SourceStateAccess,
 } from "../contracts/automations.js";
 import type { InboxButton, InboxItem } from "../contracts/inbox.js";
-import type {
-  JiraAccess,
-  JiraApplyInput,
-  JiraApplyResult,
-  JiraSite,
-  TaskJiraIssue,
+import {
+  DEFAULT_JIRA_LIST_ASSIGNED_JQL,
+  DEFAULT_JIRA_LIST_CACHE_TTL_MS,
+  DEFAULT_JIRA_LIST_MAX_RESULTS,
+  JIRA_KEYCHAIN_SERVICE,
+  type JiraAccess,
+  type JiraApplyInput,
+  type JiraApplyResult,
+  JiraAuthError,
+  JiraRateLimitError,
+  type JiraSite,
+  type ListJiraTicketsOptions,
+  type ListJiraTicketsResult,
+  type TaskJiraIssue,
 } from "../contracts/jira.js";
 import type { CoreLogger } from "../contracts/logger.js";
 import type { Task } from "../contracts/model.js";
 import type { ConfigAccess, TaskStateAccess } from "../contracts/services.js";
 import { taskSubject } from "../engines/automations/snapshot-diff.js";
 import {
+  type JiraSourceSettings,
+  jiraKeysLinkedFromTasks,
+  jiraLinkedKeysJql,
   jiraProgressComment,
   jiraSettings,
   jiraStatusAtOrPast,
+  mergeJiraListRows,
   parseJiraApplyInput,
   pickJiraTransition,
   resolveJiraStatusCategory,
@@ -50,6 +62,7 @@ export interface JiraRuntimeDependencies {
 
 export class JiraRuntime {
   private pollPending = false;
+  private listCache: { at: number; result: ListJiraTicketsResult } | undefined;
 
   constructor(private readonly deps: JiraRuntimeDependencies) {}
 
@@ -140,6 +153,81 @@ export class JiraRuntime {
   }
 
   /**
+   * Open Jira tickets for the Jira page: assigned-to-me (not Done) union
+   * keys linked from non-done tasks, cached in memory for
+   * `DEFAULT_JIRA_LIST_CACHE_TTL_MS`.
+   */
+  async listTickets(
+    options?: ListJiraTicketsOptions,
+  ): Promise<ListJiraTicketsResult> {
+    const ttl = DEFAULT_JIRA_LIST_CACHE_TTL_MS;
+    const nowMs = this.deps.now().getTime();
+    if (
+      !options?.refresh &&
+      this.listCache &&
+      nowMs - this.listCache.at < ttl &&
+      this.listCache.result.status === "ok"
+    ) {
+      return {
+        ...this.listCache.result,
+        cached: true,
+        cacheTtlMs: ttl,
+      };
+    }
+    const jira = this.deps.jira;
+    if (!jira) {
+      return {
+        status: "error",
+        errorKind: "other",
+        message: "This Harbormaster host has no Jira access.",
+      };
+    }
+    const config = await this.deps.config.load();
+    const settings = jiraSettings(
+      config.sources?.[JIRA_SOURCE_ID]?.settings ?? {},
+    );
+    const unconfigured = jiraListUnconfigured(settings);
+    if (unconfigured) return unconfigured;
+    const site: JiraSite = {
+      siteUrl: settings.siteUrl as string,
+      ...(settings.email ? { email: settings.email } : {}),
+    };
+    try {
+      const tasks = await this.deps.tasks.listTasks();
+      const extraKeysByTaskId = await this.readJiraSourceKeysByTaskId();
+      const bindings = jiraKeysLinkedFromTasks(tasks, extraKeysByTaskId);
+      const linkedJql = jiraLinkedKeysJql(
+        bindings.map((binding) => binding.key),
+      );
+      const [assigned, linked] = await Promise.all([
+        jira.search(site, {
+          jql: DEFAULT_JIRA_LIST_ASSIGNED_JQL,
+          maxResults: DEFAULT_JIRA_LIST_MAX_RESULTS,
+        }),
+        linkedJql
+          ? jira.search(site, {
+              jql: linkedJql,
+              maxResults: DEFAULT_JIRA_LIST_MAX_RESULTS,
+            })
+          : Promise.resolve([]),
+      ]);
+      const rows = mergeJiraListRows({ assigned, linked, bindings });
+      const fetchedAt = this.deps.now().toISOString();
+      const result: ListJiraTicketsResult = {
+        status: "ok",
+        rows,
+        fetchedAt,
+        cached: false,
+        cacheTtlMs: ttl,
+      };
+      this.listCache = { at: nowMs, result };
+      return result;
+    } catch (error) {
+      return jiraListError(error);
+    }
+  }
+
+  /**
    * Copy the `jira` source's issue facts onto the tasks (`Task.jira`):
    * set, update or clear each task's chip. Resolves whether a task changed.
    */
@@ -172,6 +260,26 @@ export class JiraRuntime {
       if (patched) changed = true;
     }
     return changed;
+  }
+
+  private async readJiraSourceKeysByTaskId(): Promise<
+    Record<string, string[]>
+  > {
+    if (!this.deps.sourceState) return {};
+    try {
+      const state = await this.deps.sourceState.read(JIRA_SOURCE_ID);
+      const out: Record<string, string[]> = {};
+      for (const [subject, entry] of Object.entries(state.subjects)) {
+        const match = /^task\/(.+)$/.exec(subject);
+        const key = entry.facts.key;
+        const taskId = match?.[1];
+        if (!taskId || typeof key !== "string" || !key.trim()) continue;
+        out[taskId] = [...(out[taskId] ?? []), key.toUpperCase()];
+      }
+      return out;
+    } catch {
+      return {};
+    }
   }
 
   private async site(): Promise<JiraSite> {
@@ -220,6 +328,49 @@ export class JiraRuntime {
       "could not audit a jiraApply",
     );
   }
+}
+
+function jiraListUnconfigured(
+  settings: JiraSourceSettings,
+): ListJiraTicketsResult | undefined {
+  if (!settings.siteUrl) {
+    return {
+      status: "unconfigured",
+      message:
+        "Jira is not set up yet. In Settings → GitHub & sources, set sources.jira.settings.siteUrl to your Jira Cloud site (https://your-company.atlassian.net).",
+    };
+  }
+  return undefined;
+}
+
+function jiraListError(error: unknown): ListJiraTicketsResult {
+  if (error instanceof JiraAuthError) {
+    if (/No Jira API token|No Jira account email/i.test(error.message)) {
+      return {
+        status: "unconfigured",
+        message: error.message.includes(JIRA_KEYCHAIN_SERVICE)
+          ? error.message
+          : `${error.message} Store the token in the keychain (security add-generic-password -s ${JIRA_KEYCHAIN_SERVICE} -a your@email -w) or set HARBORMASTER_JIRA_TOKEN.`,
+      };
+    }
+    return {
+      status: "error",
+      errorKind: "auth",
+      message: error.message,
+    };
+  }
+  if (error instanceof JiraRateLimitError) {
+    return {
+      status: "error",
+      errorKind: "rate_limit",
+      message: error.message,
+    };
+  }
+  return {
+    status: "error",
+    errorKind: "other",
+    message: errorMessage(error),
+  };
 }
 
 /** The chip's fields from the source's facts; `undefined` without an issue. */

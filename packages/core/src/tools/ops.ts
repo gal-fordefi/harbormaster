@@ -853,6 +853,40 @@ export function formatUsageLine(row: TaskUsageRow): string {
   return `${tokens}${cost}  ${row.harness}  ${row.taskId}  ${row.title}${subtasks}`;
 }
 
+const jiraList: OpDefinition = {
+  name: "jira_list",
+  title:
+    "Open Jira tickets (assigned to you, not Done, plus keys linked from tasks)",
+  inputSchema: {
+    type: "object",
+    properties: {
+      refresh: {
+        type: "boolean",
+        description: "Bypass the in-memory cache and read Jira again",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, commands) {
+    const refresh = args.refresh === true || args.refresh === "true";
+    const result = await commands.listJiraTickets(
+      refresh ? { refresh: true } : {},
+    );
+    const rows = result.rows ?? [];
+    const line = (row: (typeof rows)[number]) =>
+      `${row.key}\t${row.status}\t${row.summary}`;
+    return {
+      text:
+        result.status === "ok"
+          ? rows.length
+            ? rows.map(line).join("\n")
+            : "No open Jira tickets."
+          : (result.message ?? "Could not list Jira tickets."),
+      details: result,
+    };
+  },
+};
+
 const usageList: OpDefinition = {
   name: "usage",
   title:
@@ -977,6 +1011,7 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   turnUsage,
   requestReview,
   targetEnv,
+  jiraList,
   usageList,
   usageRefresh,
 ];

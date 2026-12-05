@@ -1100,6 +1100,15 @@ export interface CoreCommands extends StageCommandsContract {
    */
   listTaskUsage(query?: TaskUsageQuery): Promise<TaskUsageRow[]>;
   /**
+   * Open Jira tickets for the Jira page: assigned to the configured account
+   * (not Done) plus keys linked from non-done tasks (`Task.jira` and the
+   * `jira` source). Cached in core (`DEFAULT_JIRA_LIST_CACHE_TTL_MS`);
+   * pass `{ refresh: true }` to bypass.
+   */
+  listJiraTickets(
+    options?: import("./jira.js").ListJiraTicketsOptions,
+  ): Promise<import("./jira.js").ListJiraTicketsResult>;
+  /**
    * Recompute one task's usage now from its session files (the popover's
    * refresh), persist it on the task (emits `task-changed`), and return it.
    * `undefined` when there is nothing to report yet (no session recorded).

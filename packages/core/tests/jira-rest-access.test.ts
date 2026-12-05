@@ -100,6 +100,48 @@ describe("JiraRestAccess", () => {
     );
   });
 
+  it("searches with POST /search/jql and maps updated timestamps", async () => {
+    const fake = fakeFetch((call) => {
+      expect(call.method).toBe("POST");
+      expect(call.url).toBe("https://acme.atlassian.net/rest/api/3/search/jql");
+      expect(call.body).toEqual({
+        jql: "assignee = currentUser()",
+        maxResults: 50,
+        fields: [
+          "summary",
+          "status",
+          "priority",
+          "assignee",
+          "issuetype",
+          "parent",
+          "labels",
+          "updated",
+        ],
+      });
+      return json({
+        issues: [
+          {
+            key: "HM-3",
+            fields: {
+              summary: "List row",
+              status: {
+                name: "Open",
+                statusCategory: { key: "new" },
+              },
+              updated: "2026-01-02T10:00:00.000+0000",
+            },
+          },
+        ],
+      });
+    });
+    const rows = await access(fake.fetch).search(SITE, {
+      jql: "assignee = currentUser()",
+      maxResults: 50,
+    });
+    expect(rows[0]?.updatedAt).toBe("2026-01-02T10:00:00.000+0000");
+    expect(fake.calls[0]?.headers.authorization).toContain("Basic ");
+  });
+
   it("env credentials win over the keychain; a missing token or email is a clear auth error", async () => {
     const fake = fakeFetch(() => json({ key: "HM-1", fields: {} }));
     await access(fake.fetch, {

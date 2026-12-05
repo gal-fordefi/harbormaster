@@ -42,6 +42,67 @@ export interface JiraIssue {
   labels: string[];
   /** `<siteUrl>/browse/<key>`. */
   url: string;
+  /** Issue `fields.updated` when the row came from search (omitted on single-issue reads). */
+  updatedAt?: string;
+}
+
+/** Bounded JQL search (`POST /rest/api/3/search/jql`). */
+export interface JiraSearchRequest {
+  jql: string;
+  maxResults: number;
+}
+
+export const DEFAULT_JIRA_LIST_ASSIGNED_JQL =
+  "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
+export const DEFAULT_JIRA_LIST_MAX_RESULTS = 100;
+/** In-memory cache for `listJiraTickets` (the Jira page refresh bypasses it). */
+export const DEFAULT_JIRA_LIST_CACHE_TTL_MS = 180_000;
+
+/** One Harbormaster task that names this Jira key. */
+export interface JiraListTaskLink {
+  taskId: string;
+  title: string;
+}
+
+/** A pull request on a task that names this Jira key. */
+export interface JiraListPullRequestLink {
+  number: number;
+  url?: string;
+}
+
+/** One row on the Jira page / `harbormaster jira list`. */
+export interface JiraListRow {
+  key: string;
+  summary: string;
+  status: string;
+  statusCategory: JiraStatusCategory;
+  url: string;
+  updatedAt: string;
+  priority?: string;
+  assignee?: string;
+  issueType?: string;
+  parent?: { key: string; summary?: string };
+  assignedToMe: boolean;
+  linkedFromTask: boolean;
+  tasks: JiraListTaskLink[];
+  pullRequests: JiraListPullRequestLink[];
+}
+
+export interface ListJiraTicketsOptions {
+  /** Bypass the in-memory cache and read Jira again. */
+  refresh?: boolean;
+}
+
+export type JiraListErrorKind = "auth" | "rate_limit" | "other";
+
+export interface ListJiraTicketsResult {
+  status: "ok" | "unconfigured" | "error";
+  rows?: JiraListRow[];
+  fetchedAt?: string;
+  cached?: boolean;
+  cacheTtlMs?: number;
+  message?: string;
+  errorKind?: JiraListErrorKind;
 }
 
 /** One workflow transition available from the issue's current status. */
@@ -69,6 +130,8 @@ export interface JiraAdfDocument {
 export interface JiraAccess {
   /** The issue, or `undefined` when it does not exist (or is not visible). */
   issue(site: JiraSite, key: string): Promise<JiraIssue | undefined>;
+  /** JQL search; issues are mapped like `issue`, newest-first when the JQL orders that way. */
+  search(site: JiraSite, request: JiraSearchRequest): Promise<JiraIssue[]>;
   transitions(site: JiraSite, key: string): Promise<JiraTransition[]>;
   /** Run a transition by id (resolved by `pickJiraTransition` in `engines/jira.ts`). */
   transition(site: JiraSite, key: string, transitionId: string): Promise<void>;
