@@ -22,6 +22,7 @@ import { formatDoctorReport } from "../engines/doctor.js";
 import { totalTokens } from "../engines/usage.js";
 import { formatTokenCount } from "../utilities/format-token-count.js";
 import type { ToolCaller, ToolInputSchema, ToolResult } from "./catalog.js";
+import { formatImportPrOpsText } from "./pr-ops-import-format.js";
 
 export interface OpDefinition {
   /** Stable snake_case name (`inbox_list`); the CLI maps its verbs onto it. */
@@ -925,6 +926,32 @@ const usageRefresh: OpDefinition = {
   },
 };
 
+const importPrOps: OpDefinition = {
+  name: "import_pr_ops",
+  title: "Import unfinished PR Ops tasks and open escalations (one-time)",
+  inputSchema: {
+    type: "object",
+    properties: {
+      state: {
+        type: "string",
+        description:
+          "Absolute path to PR Ops state.json (default: PR_OPS_HOME)",
+      },
+      dryRun: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, commands) {
+    const statePath = str(args, "state");
+    const dryRun = args.dryRun === true;
+    const result = await commands.importPrOps({
+      ...(statePath ? { statePath } : {}),
+      ...(dryRun ? { dryRun: true } : {}),
+    });
+    return { text: formatImportPrOpsText(result), details: result };
+  },
+};
+
 /** Every operation, in display order. */
 const doctor: OpDefinition = {
   name: "doctor",
@@ -979,6 +1006,7 @@ export const OPS_CATALOG: readonly OpDefinition[] = [
   targetEnv,
   usageList,
   usageRefresh,
+  importPrOps,
 ];
 
 /**
