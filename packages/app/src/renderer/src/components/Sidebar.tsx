@@ -28,12 +28,12 @@ import {
   Gauge,
   Inbox,
   LayoutGrid,
-  Ticket,
   PanelLeftClose,
   Pencil,
   Pin,
   Plus,
   Search,
+  Ticket,
   Workflow,
   X,
 } from "lucide-react";

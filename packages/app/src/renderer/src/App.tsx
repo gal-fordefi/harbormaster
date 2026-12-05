@@ -940,7 +940,7 @@ export function App({
                   setView("workspace");
                 }}
                 onOpenSettings={() => {
-                  setSettingsSection("sources");
+                  setSettingsSection("github");
                   openSettings();
                 }}
                 onBack={leavePage}

@@ -236,7 +236,7 @@ function SearchBox({
 }: {
   search: string;
   setSearch: (value: string) => void;
-  searchRef: React.RefObject<HTMLInputElement | null>;
+  searchRef: React.RefObject<HTMLInputElement>;
 }): JSX.Element {
   return (
     <div className="relative ml-auto w-56">
