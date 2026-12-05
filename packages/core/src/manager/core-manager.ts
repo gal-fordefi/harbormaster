@@ -249,6 +249,10 @@ import {
   protectedHomeFolder,
   toScannedRepositories,
 } from "../engines/onboarding.js";
+import {
+  openTaskBoundToPullRequest,
+  resolveNewTaskStage,
+} from "../engines/pr-intake.js";
 import { parsePullRequestUrl } from "../engines/pull-request-url.js";
 import {
   claudePluginVersion,
@@ -541,6 +545,8 @@ export class CoreManager implements CoreCommands {
   private refreshInFlight: Promise<RefreshResult> | undefined;
   /** Consecutive transient batched-PR-lookup failures per repository id (reset on any other outcome). */
   private readonly transientPrFailures = new Map<string, number>();
+  /** PR intake: repositories skipped this refresh tick (one audit line each). */
+  private readonly intakeSkippedReposThisTick = new Set<string>();
   /** Last reported done-cleanup retry failure per task (dedupe). */
   private readonly cleanupWarnings = new Map<string, string>();
   /** Tasks whose forced Done cleanup is running right now (toDone vs the sweep vs Retry). */
@@ -1254,6 +1260,14 @@ export class CoreManager implements CoreCommands {
     let branch = input.branch;
     let targetBranch = input.targetBranch;
     const config = await this.deps.config.load();
+    if (input.pullRequest !== undefined && input.repositoryId) {
+      const existing = openTaskBoundToPullRequest(
+        await this.deps.tasks.listTasks(),
+        input.repositoryId,
+        input.pullRequest,
+      );
+      if (existing) return existing;
+    }
     const where = await this.resolveWhere(
       input.repositoryId !== undefined
         ? { repositoryId: input.repositoryId }
@@ -1285,7 +1299,10 @@ export class CoreManager implements CoreCommands {
       pr,
       where: where.kind,
     });
-    const stage = initialStage(type, startNow);
+    const stage = resolveNewTaskStage(type, {
+      startNow,
+      ...(input.stageId ? { stageId: input.stageId } : {}),
+    });
 
     if (repo) {
       // A parked (backlog) task records only what it will need later: the
@@ -3336,6 +3353,7 @@ export class CoreManager implements CoreCommands {
   private async runRefresh(
     protectedPaths: readonly string[],
   ): Promise<RefreshResult> {
+    this.intakeSkippedReposThisTick.clear();
     const config = await this.deps.config.load();
     const warnings: string[] = [];
     // Connectivity-class failures (offline, DNS down, ...) are counted here
@@ -3744,9 +3762,39 @@ export class CoreManager implements CoreCommands {
         });
         return { outcome: "applied", detail: item.id };
       },
-      createTask: async (input) => {
+      createTask: async (input, provenance) => {
+        const repositoryId =
+          (typeof input.repository === "string" && input.repository.trim()) ||
+          (typeof input.pr === "string"
+            ? parsePullRequestUrl(input.pr)?.repositoryId
+            : undefined);
+        if (repositoryId) {
+          const config = await this.deps.config.load();
+          const known = (await this.repositoryIndex(config))?.get(repositoryId);
+          if (!known) {
+            if (!this.intakeSkippedReposThisTick.has(repositoryId)) {
+              this.intakeSkippedReposThisTick.add(repositoryId);
+              this.log.warn(
+                "refresh",
+                `Skipped PR intake for ${repositoryId}: no local checkout under codeRoot`,
+                { repositoryId, ruleId: provenance.ruleId },
+              );
+            }
+            return {
+              outcome: "skipped",
+              detail: repositoryId,
+              reason: "repository not cloned",
+            };
+          }
+        }
+        const tasksBefore = await this.deps.tasks.listTasks();
         const task = await this.createTaskFromAction(input);
-        return { outcome: "applied", detail: task.id };
+        const existed = tasksBefore.some((entry) => entry.id === task.id);
+        return {
+          outcome: existed ? "skipped" : "applied",
+          detail: task.id,
+          ...(existed ? { reason: "already tracked" } : {}),
+        };
       },
       message: async (input, provenance) => {
         const target = input.to ?? provenance.taskId;
@@ -5891,6 +5939,9 @@ export class CoreManager implements CoreCommands {
       ...(role ? { role } : {}),
       ...(typeof input.type === "string" && input.type.trim()
         ? { type: input.type.trim() }
+        : {}),
+      ...(typeof input.stage === "string" && input.stage.trim()
+        ? { stageId: input.stage.trim() }
         : {}),
       start: input.start === true || String(input.start) === "true",
     });

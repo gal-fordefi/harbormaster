@@ -469,6 +469,10 @@
               "pattern": "^\\$\\{[\\s\\S]+\\}$"
             }
           ]
+        },
+        "stage": {
+          "type": "string",
+          "description": "Stage or phase id for the new task (`in-review`, `waiting`, …); default backlog or in-progress from `start`."
         }
       }
     },
