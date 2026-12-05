@@ -187,10 +187,13 @@ test.describe("the connectivity banner replaces per-task warning toasts while gh
 
     // Trigger a refresh deterministically instead of waiting out the app's
     // own cadence — same command surface the automation loop itself calls.
-    await window.evaluate(() => window.harbormaster.core.refresh());
-
+    // refresh() joins a tick already in flight, which may have snapshotted
+    // the board before the move, so repeat until a tick sees the task.
     const banner = window.getByTestId("connectivity-banner");
-    await expect(banner).toBeVisible({ timeout: 15_000 });
+    await expect(async () => {
+      await window.evaluate(() => window.harbormaster.core.refresh());
+      await expect(banner).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(banner).toHaveAttribute("data-state", "offline");
     await expect(banner).toContainText("Offline");
 
@@ -201,11 +204,12 @@ test.describe("the connectivity banner replaces per-task warning toasts while gh
     // "Swap the fake gh" by removing the marker, then trigger another
     // refresh: the next tick succeeds, so the banner clears itself.
     unlinkSync(markerPath);
-    await window.evaluate(() => window.harbormaster.core.refresh());
-
-    await expect(banner).toHaveAttribute("data-state", "restored", {
-      timeout: 15_000,
-    });
+    await expect(async () => {
+      await window.evaluate(() => window.harbormaster.core.refresh());
+      await expect(banner).toHaveAttribute("data-state", "restored", {
+        timeout: 2_000,
+      });
+    }).toPass({ timeout: 15_000 });
     await expect(banner).toContainText("restored");
 
     // "restored" auto-hides itself a few seconds later.

@@ -250,7 +250,7 @@ test("sidebar + shortcut open Automations; tiles, drill-in, sheet, Activity and 
       .getByTestId("automations-tile-folder"),
   ).toHaveText("In place");
 
-  // General: automations not tied to a type (the review request default).
+  // General: automations not tied to a type (the review request intake default).
   const general = window.getByTestId("automations-file-general.yaml");
   await expect(general.getByTestId("automations-file-header")).toContainText(
     "not tied to one type",
@@ -258,7 +258,7 @@ test("sidebar + shortcut open Automations; tiles, drill-in, sheet, Activity and 
   await expect(
     general
       .getByTestId("automation-label")
-      .filter({ hasText: /^Review request$/ }),
+      .filter({ hasText: /^Review request intake$/ }),
   ).toHaveCount(1);
 
   // Not loaded: the legacy per-repository file, with its reason.

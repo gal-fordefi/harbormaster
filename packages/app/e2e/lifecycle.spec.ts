@@ -797,6 +797,9 @@ test.describe("the refresh loop surfaces a dismissible warning banner when gh fa
         automation: true,
         codeRoot,
         branchPrefix: "",
+        // Only the per-repository PR status warning is under test; the
+        // authored-PR search would fail against this gh too.
+        sources: { github: { settings: { watchAuthoredPrs: false } } },
       }),
     );
 
