@@ -137,6 +137,12 @@ import type {
   ProbeOutcome,
   SetDefaultAgentInput,
 } from "../contracts/onboarding.js";
+import type {
+  ImportPrOpsInput,
+  ImportPrOpsResult,
+  PrOpsImportLedgerAccess,
+  PrOpsStateReader,
+} from "../contracts/pr-ops-import.js";
 import type { ReviewerAccess } from "../contracts/reviewers.js";
 import type {
   Clock,
@@ -249,6 +255,12 @@ import {
   protectedHomeFolder,
   toScannedRepositories,
 } from "../engines/onboarding.js";
+import {
+  buildPrOpsInitialPrompt,
+  prOpsPullRequestFromUrl,
+  prOpsTaskJiraIssue,
+  prOpsTaskType,
+} from "../engines/pr-ops-import.js";
 import { parsePullRequestUrl } from "../engines/pull-request-url.js";
 import {
   claudePluginVersion,
@@ -332,6 +344,10 @@ import { DoctorRuntime } from "./doctor-runtime.js";
 import { type ImportedTaskSpec, ImportRuntime } from "./import-runtime.js";
 import { JiraRuntime } from "./jira-runtime.js";
 import { setTaskHold } from "./pr-care-runtime.js";
+import {
+  type PrOpsImportedTaskSpec,
+  PrOpsImportRuntime,
+} from "./pr-ops-import-runtime.js";
 import { ReviewersRuntime } from "./reviewers-runtime.js";
 import { SessionFileWatch } from "./session-file-watch.js";
 import {
@@ -436,6 +452,9 @@ export interface CoreManagerDependencies {
   importHome?: string;
   /** Harbormaster's worktrees root (`<stateDir>/worktrees`): an untracked folder under it is a leftover, not importable. */
   worktreesRoot?: string;
+  /** PR Ops state reader + import ledger (`importPrOps`). */
+  prOpsState?: PrOpsStateReader;
+  prOpsLedger?: PrOpsImportLedgerAccess;
 }
 
 /** Where a new task runs, resolved from a create/launch input. */
@@ -577,6 +596,8 @@ export class CoreManager implements CoreCommands {
   private readonly settings: SettingsRuntime;
   /** Import existing work (see import-runtime.ts, docs/import.md). */
   private readonly importer: ImportRuntime;
+  /** One-time PR Ops task/escalation import (docs/pr-ops-port/pr-ops-import.md). */
+  private readonly prOpsImporter: PrOpsImportRuntime | undefined;
   /** The Human Sign & Push gate (see sign-gate-runtime.ts). */
   private readonly signGate: SignGateRuntime | undefined;
   /** The approval-gated Slack outbox (see slack-runtime.ts, docs/pr-ops-port/slack.md). */
@@ -712,6 +733,52 @@ export class CoreManager implements CoreCommands {
       ...(deps.importHome ? { homeDir: deps.importHome } : {}),
       ...(deps.worktreesRoot ? { worktreesRoot: deps.worktreesRoot } : {}),
     });
+    this.prOpsImporter =
+      deps.prOpsState && deps.prOpsLedger
+        ? new PrOpsImportRuntime({
+            prOpsState: deps.prOpsState,
+            ledger: deps.prOpsLedger,
+            tasks: deps.tasks,
+            bindings: deps.bindings,
+            repositories: deps.repositories,
+            worktrees: deps.worktrees,
+            ...(deps.folders ? { folders: deps.folders } : {}),
+            pullRequests: deps.pullRequests,
+            ...(deps.inbox ? { inbox: deps.inbox } : {}),
+            clock: deps.clock,
+            ids: deps.ids,
+            logger: this.log,
+            ...(deps.worktreesRoot
+              ? { worktreesRoot: deps.worktreesRoot }
+              : {}),
+            loadConfig: () => deps.config.load(),
+            knownRepositories: async () =>
+              this.allRepositories(await deps.config.load()),
+            registerCheckout: async (main) => {
+              await this.addLocation(main);
+              return this.repositoryForImport(main);
+            },
+            createTask: (spec) => this.createPrOpsImportedTask(spec),
+            addInboxItem: async (fields) => {
+              const item = await this.addInboxItem({
+                kind: fields.kind,
+                source: fields.source,
+                priority: fields.priority,
+                title: fields.title,
+                ...(fields.body ? { body: fields.body } : {}),
+                ...(fields.taskId ? { taskId: fields.taskId } : {}),
+                ...(fields.dedupeKey ? { dedupeKey: fields.dedupeKey } : {}),
+                buttons: fields.buttons.map((button) => ({
+                  id: button.id,
+                  label: button.label,
+                  action: button.action as InboxButtonAction,
+                  ...(button.with ? { with: button.with } : {}),
+                })),
+              });
+              return item.id;
+            },
+          })
+        : undefined;
     this.slackOutbox = new SlackRuntime({
       ...(deps.slack ? { slack: deps.slack } : {}),
       getTask: (taskId) => deps.tasks.getTask(taskId),
@@ -4560,7 +4627,15 @@ export class CoreManager implements CoreCommands {
   }
 
   async undoImport(batchId: string): Promise<UndoImportResult> {
+    await this.prOpsImporter?.removeBatchEscalations(batchId);
     return this.importer.undo(batchId);
+  }
+
+  importPrOps(input?: ImportPrOpsInput): Promise<ImportPrOpsResult> {
+    if (!this.prOpsImporter) {
+      throw new Error("PR Ops import is not configured in this host");
+    }
+    return this.prOpsImporter.importPrOps(input);
   }
 
   async importedSessionBusy(taskId: string): Promise<string | undefined> {
@@ -4585,6 +4660,68 @@ export class CoreManager implements CoreCommands {
    * folder task. The session is bound to resume (or to fork, I3) on the
    * first launch; nothing is launched here.
    */
+  /**
+   * One PR Ops task: parked in backlog, prompt preserved, optional External
+   * worktree adoption; never launches an agent.
+   */
+  private async createPrOpsImportedTask(
+    spec: PrOpsImportedTaskSpec,
+  ): Promise<Task> {
+    const { record } = spec;
+    const now = spec.at;
+    const id = this.deps.ids.next();
+    const pr = prOpsPullRequestFromUrl(record.pr_url);
+    const type = this.requireTaskType(prOpsTaskType(record, pr !== undefined));
+    const stage = initialStage(type, false);
+    const jira = prOpsTaskJiraIssue(record, spec.jiraTickets, spec.jiraSiteUrl);
+    const task: Task = {
+      id,
+      kind: spec.repository ? "task" : "temp_task",
+      phase: stage.phase,
+      type: type.id,
+      stage: stage.id,
+      title: record.title,
+      initialPrompt: buildPrOpsInitialPrompt(record),
+      ...(spec.repository ? { repositoryId: spec.repository.id } : {}),
+      ...(spec.branch ? { branch: spec.branch } : {}),
+      ...(spec.repository
+        ? { targetBranch: spec.repository.defaultBranch }
+        : {}),
+      ...(record.base_branch ? { baseRef: record.base_branch } : {}),
+      ...(pr ? { pr } : {}),
+      ...(jira ? { jira } : {}),
+      createdAt: now,
+      updatedAt: now,
+      stateChangedAt: now,
+      imported: {
+        batchId: spec.batchId,
+        at: spec.at,
+        sources: [],
+        prOpsTaskId: record.id,
+      },
+    };
+    if (spec.adoptWorktree && spec.worktreePath && spec.repository) {
+      await this.provisionInPlaceWorkspace(
+        id,
+        spec.worktreePath,
+        now,
+        {
+          persist: () => this.deps.tasks.createTask(task),
+          undo: () => this.deps.tasks.removeTask(id),
+        },
+        {
+          external: true,
+          inPlace: false,
+          ...(spec.branch ? { branch: spec.branch } : { detached: true }),
+        },
+      );
+    } else {
+      await this.deps.tasks.createTask(task);
+    }
+    await this.publishTaskChange(task);
+    return task;
+  }
+
   private async createImportedTask(spec: ImportedTaskSpec): Promise<Task> {
     const { candidate, session } = spec;
     const now = this.deps.clock.now().toISOString();

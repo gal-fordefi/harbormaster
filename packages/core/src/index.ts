@@ -15,12 +15,14 @@ import {
   GithubReviewerAccess,
   HttpVersionAccess,
   ImportHerdrAccess,
+  ImportPrOpsStateAccess,
   JiraRestAccess,
   JsonConfigAccess,
   JsonFolderAccess,
   JsonInboxAccess,
   JsonlAuditLogAccess,
   JsonMessageAccess,
+  JsonPrOpsImportAccess,
   JsonSourceStateAccess,
   JsonTaskStateAccess,
   JsonWorkspaceBindingAccess,
@@ -160,6 +162,8 @@ export interface CoreOptions {
     /** Move here's herdr pane control (docs/import.md R3); defaults to the built-in herdr reader. e2e plugs a fake. */
     paneControl?: ImportPaneControl;
   };
+  /** PR Ops one-time import (`importPrOps`): override path to `state.json`. */
+  prOps?: { statePath?: string };
 }
 
 /** The transport-ready facade: commands in, state events out. */
@@ -236,6 +240,11 @@ export function createCore(options: CoreOptions = {}): Core {
     options.import?.paneControl ??
     (options.import?.readers ? undefined : herdrReader);
 
+  const prOpsState = new ImportPrOpsStateAccess(
+    options.prOps?.statePath ? { statePath: options.prOps.statePath } : {},
+  );
+  const prOpsLedger = JsonPrOpsImportAccess.forStateDir(paths.root);
+
   const commands = new CoreManager({
     tasks: taskState,
     clock,
@@ -294,6 +303,8 @@ export function createCore(options: CoreOptions = {}): Core {
     ...(paneControl ? { importPaneControl: paneControl } : {}),
     importHome: importHome ?? homedir(),
     worktreesRoot: paths.worktreesDir,
+    prOpsState,
+    prOpsLedger,
     ...(options.openUrlHandler
       ? { openUrlHandler: options.openUrlHandler }
       : {}),

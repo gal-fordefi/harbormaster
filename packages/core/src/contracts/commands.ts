@@ -69,6 +69,7 @@ import type {
   OnboardingState,
   SetDefaultAgentInput,
 } from "./onboarding.js";
+import type { ImportPrOpsInput, ImportPrOpsResult } from "./pr-ops-import.js";
 import type { SettingsPatch, SettingsSnapshot } from "./settings.js";
 import type { ProposeCommitInput, ProposeCommitResult } from "./sign-gate.js";
 import type { SlackDraftInput, SlackDraftResult } from "./slack.js";
@@ -1145,6 +1146,11 @@ export interface CoreCommands extends StageCommandsContract {
    * kept and listed. Undoing twice returns an empty result.
    */
   undoImport(batchId: string): Promise<UndoImportResult>;
+  /**
+   * One-time import of unfinished PR Ops tasks and open escalations
+   * (docs/pr-ops-port/pr-ops-import.md). Idempotent; supports `dryRun`.
+   */
+  importPrOps(input?: ImportPrOpsInput): Promise<ImportPrOpsResult>;
   /**
    * Decision I3 at the first open of an imported task (still untouched, not
    * a fork): why its session must not be resumed now (it runs outside
