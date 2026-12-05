@@ -411,6 +411,8 @@ export interface TaskImportInfo {
   touchedAt?: string;
   /** Set on a task `undoImport` kept (it had been touched): a second undo of the batch skips it. */
   undoneAt?: string;
+  /** PR Ops task id when brought in by `importPrOps` (docs/pr-ops-port/pr-ops-import.md). */
+  prOpsTaskId?: string;
 }
 
 // ---------------------------------------------------------------------------
